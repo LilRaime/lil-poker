@@ -22,61 +22,73 @@ interface PlayerBoxProps {
 }
 
 const getLayoutConfig = (positionIndex: number) => {
-  if (positionIndex === 0 || positionIndex === 1 || positionIndex === 7) {
-    let betClass = "absolute bottom-[calc(100%+32px)] right-[calc(50%+56px)] z-20";
-    let handRankClass = "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap text-center";
-    if (positionIndex === 1) {
-      betClass = "absolute bottom-[calc(100%+32px)] left-[calc(50%+56px)] z-20";
-      handRankClass = "absolute top-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center";
-    } else if (positionIndex === 7) {
-      betClass = "absolute bottom-[calc(100%+32px)] right-[calc(50%+56px)] z-20";
-      handRankClass = "absolute top-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center";
-    }
-    return {
-      cards: "absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
-      handRank: handRankClass,
-      bet: betClass,
-      tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
-      reaction: "absolute -bottom-16 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
-    };
+  switch (positionIndex) {
+    case 0:
+      return {
+        cards: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap text-center",
+        bet: "absolute bottom-[calc(100%+88px)] left-1/2 -translate-x-1/2 z-30",
+        tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -bottom-16 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 1:
+      return {
+        cards: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute top-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute bottom-2 left-[calc(100%+12px)] z-30",
+        tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -bottom-16 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 2:
+      return {
+        cards: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute top-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute top-1/2 -translate-y-1/2 left-[calc(100%+12px)] z-30",
+        tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 3:
+      return {
+        cards: "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute bottom-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute top-2 left-[calc(100%+12px)] z-30",
+        tooltip: "absolute top-full mt-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 4:
+      return {
+        cards: "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap text-center",
+        bet: "absolute top-[calc(100%+88px)] left-1/2 -translate-x-1/2 z-30",
+        tooltip: "absolute top-full mt-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 5:
+      return {
+        cards: "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute bottom-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute top-2 right-[calc(100%+12px)] z-30",
+        tooltip: "absolute top-full mt-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 6:
+      return {
+        cards: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute top-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute top-1/2 -translate-y-1/2 right-[calc(100%+12px)] z-30",
+        tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
+    case 7:
+    default:
+      return {
+        cards: "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
+        handRank: "absolute top-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center",
+        bet: "absolute bottom-2 right-[calc(100%+12px)] z-30",
+        tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
+        reaction: "absolute -bottom-16 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
+      };
   }
-
-  if (positionIndex === 3 || positionIndex === 4 || positionIndex === 5) {
-    let betClass = "absolute top-[calc(100%+32px)] left-[calc(50%+56px)] z-20";
-    let handRankClass = "absolute bottom-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap text-center";
-    if (positionIndex === 3) {
-      betClass = "absolute top-[calc(100%+32px)] left-[calc(50%+56px)] z-20";
-      handRankClass = "absolute bottom-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center";
-    } else if (positionIndex === 5) {
-      betClass = "absolute top-[calc(100%+32px)] right-[calc(50%+56px)] z-20";
-      handRankClass = "absolute bottom-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center";
-    }
-    return {
-      cards: "absolute top-[calc(100%+8px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
-      handRank: handRankClass,
-      bet: betClass,
-      tooltip: "absolute top-full mt-3 left-1/2 -translate-x-1/2 z-30",
-      reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
-    };
-  }
-
-  if (positionIndex === 2) {
-    return {
-      cards: "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 flex space-x-1 z-20",
-      handRank: "absolute bottom-[calc(100%+6px)] left-0 z-30 whitespace-nowrap text-center",
-      bet: "absolute left-[calc(100%+116px)] top-1/2 -translate-y-1/2 z-20",
-      tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
-      reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
-    };
-  }
-
-  return {
-    cards: "absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 flex space-x-1 z-20",
-    handRank: "absolute bottom-[calc(100%+6px)] right-0 z-30 whitespace-nowrap text-center",
-    bet: "absolute right-[calc(100%+116px)] top-1/2 -translate-y-1/2 z-20",
-    tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
-    reaction: "absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900/90 border border-purple-500/50 rounded-full px-3 py-1 text-lg shadow-xl animate-bounce z-30",
-  };
 };
 
 const PlayerBoxComponent = function PlayerBox({
@@ -304,11 +316,10 @@ const PlayerBoxComponent = function PlayerBox({
             ALL-IN
           </span>
         ) : player.folded ? (
-          <span style={badgeStyle} className={`text-[9px] sm:text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded mt-1.5 font-bold ${
-            player.exposed_cards
-              ? "bg-purple-600/30 text-purple-300 border border-purple-500/20"
-              : "bg-slate-800 text-slate-400"
-          }`}>
+          <span style={badgeStyle} className={`text-[9px] sm:text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded mt-1.5 font-bold ${player.exposed_cards
+            ? "bg-purple-600/30 text-purple-300 border border-purple-500/20"
+            : "bg-slate-800 text-slate-400"
+            }`}>
             {player.exposed_cards ? "SHOWED" : "FOLD"}
           </span>
         ) : player.acted ? (

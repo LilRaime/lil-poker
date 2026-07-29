@@ -12,10 +12,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"lil-poker/internal/store"
 )
+
+type AddBotRequest struct {
+	Type string `json:"type"`
+}
 
 func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 	r2 := s.roomFromRequest(w, r)
@@ -39,11 +44,23 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		botName := fmt.Sprintf("RL_Bot_%d", time.Now().Unix()%1000)
+		botType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+		if botType == "" && r.Body != nil {
+			var req AddBotRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			botType = strings.ToLower(strings.TrimSpace(req.Type))
+		}
+		if botType == "" {
+			botType = "mccfr"
+		}
+
+		var imageName string
+		var botName string
+		var containerCmd []string
+
 		dockerSocketPath := "/var/run/docker.sock"
 
 		if _, err := os.Stat(dockerSocketPath); err == nil {
-			// Docker Mode
 			hostname, hostErr := os.Hostname()
 			if hostErr != nil {
 				slog.Error("Failed to get hostname for Docker API lookup", "err", hostErr)
@@ -97,6 +114,28 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			}
 			backendURL := fmt.Sprintf("http://%s:%s", hostname, port)
 
+			if botType == "ppo" || botType == "rl" {
+				imageName = "lil-poker-rl"
+				botName = fmt.Sprintf("PPO_Bot_%d", time.Now().Unix()%1000)
+				containerCmd = []string{
+					"python", "-m", "agent.play_live",
+					"--room", r2.ID,
+					"--url", backendURL,
+					"--name", botName,
+					"--device", "cpu",
+				}
+			} else {
+				imageName = "lil-poker-mccfr"
+				botName = fmt.Sprintf("CFR_Bot_%d", time.Now().Unix()%1000)
+				containerCmd = []string{
+					"--room", r2.ID,
+					"--url", backendURL,
+					"--name", botName,
+					"--strategy", "models/holdem_abstract_strategy.json",
+					"--subgame-search",
+				}
+			}
+
 			type HostConfigType struct {
 				NetworkMode string `json:"NetworkMode"`
 				AutoRemove  bool   `json:"AutoRemove"`
@@ -108,14 +147,8 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			}
 
 			createPayload := CreateContainerReq{
-				Image: "lil-poker-rl",
-				Cmd: []string{
-					"python", "-m", "agent.play_live",
-					"--room", r2.ID,
-					"--url", backendURL,
-					"--name", botName,
-					"--device", "cpu",
-				},
+				Image: imageName,
+				Cmd:   containerCmd,
 				HostConfig: HostConfigType{
 					NetworkMode: networkName,
 					AutoRemove:  true,
@@ -139,8 +172,8 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			defer postResp.Body.Close()
 
 			if postResp.StatusCode == http.StatusNotFound {
-				slog.Error("Docker image 'lil-poker-rl' not found")
-				writeError(w, http.StatusBadRequest, "Docker image 'lil-poker-rl' not found. Please build it first: `docker build -t lil-poker-rl .`")
+				slog.Error(fmt.Sprintf("Docker image '%s' not found", imageName))
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("Docker image '%s' not found. Please build it first: `docker build -t %s .`", imageName, imageName))
 				return
 			}
 
@@ -174,30 +207,11 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			slog.Info("Successfully spawned bot inside Docker container", "name", botName, "id", createResp.ID)
+			slog.Info("Successfully spawned bot inside Docker container", "name", botName, "image", imageName, "id", createResp.ID)
 			writeJSON(w, http.StatusCreated, map[string]string{
-				"message": fmt.Sprintf("Spawned bot '%s' inside Docker container", botName),
+				"message": fmt.Sprintf("Spawned bot '%s' inside Docker container (%s)", botName, imageName),
 			})
 			return
-		}
-
-		// Local fallback
-		pythonPath := "/mnt/e/lil-poker-rl/.venv/bin/python"
-		botDir := "/mnt/e/lil-poker-rl"
-
-		if _, err := os.Stat(pythonPath); os.IsNotExist(err) {
-			cwd, _ := os.Getwd()
-			relPath := filepath.Join(cwd, "..", "lil-poker-rl")
-			if _, err := os.Stat(filepath.Join(relPath, ".venv", "bin", "python")); err == nil {
-				pythonPath = filepath.Join(relPath, ".venv", "bin", "python")
-				botDir = relPath
-			} else if _, err := os.Stat(filepath.Join(cwd, "..", "..", "lil-poker-rl", ".venv", "bin", "python")); err == nil {
-				pythonPath = filepath.Join(cwd, "..", "..", "lil-poker-rl", ".venv", "bin", "python")
-				botDir = filepath.Join(cwd, "..", "..", "lil-poker-rl")
-			} else {
-				pythonPath = "python3"
-				botDir = "."
-			}
 		}
 
 		port := os.Getenv("PORT")
@@ -206,20 +220,44 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		}
 		backendURL := fmt.Sprintf("http://localhost:%s", port)
 
-		cmdArgs := []string{
-			"-m", "agent.play_live",
-			"--room", r2.ID,
-			"--url", backendURL,
-			"--name", botName,
-			"--device", "cpu",
+		var execCmd *exec.Cmd
+
+		if botType == "ppo" || botType == "rl" {
+			botName = fmt.Sprintf("PPO_Bot_%d", time.Now().Unix()%1000)
+			pythonPath := "/mnt/e/lil-poker-rl/.venv/bin/python"
+			botDir := "/mnt/e/lil-poker-rl"
+
+			if _, err := os.Stat(pythonPath); os.IsNotExist(err) {
+				cwd, _ := os.Getwd()
+				relPath := filepath.Join(cwd, "..", "lil-poker-rl")
+				if _, err := os.Stat(filepath.Join(relPath, ".venv", "bin", "python")); err == nil {
+					pythonPath = filepath.Join(relPath, ".venv", "bin", "python")
+					botDir = relPath
+				} else {
+					pythonPath = "python3"
+					botDir = "."
+				}
+			}
+
+			execCmd = exec.Command(pythonPath, "-m", "agent.play_live", "--room", r2.ID, "--url", backendURL, "--name", botName, "--device", "cpu")
+			execCmd.Dir = botDir
+		} else {
+			botName = fmt.Sprintf("CFR_Bot_%d", time.Now().Unix()%1000)
+			cwd, _ := os.Getwd()
+			rustDir := filepath.Join(cwd, "..", "lil-poker-rs")
+
+			if _, err := os.Stat(rustDir); err == nil {
+				execCmd = exec.Command("cargo", "run", "--release", "--bin", "play_live", "--", "--room", r2.ID, "--url", backendURL, "--name", botName, "--subgame-search")
+				execCmd.Dir = rustDir
+			} else {
+				execCmd = exec.Command("play_live", "--room", r2.ID, "--url", backendURL, "--name", botName, "--subgame-search")
+			}
 		}
 
-		cmd := exec.Command(pythonPath, cmdArgs...)
-		cmd.Dir = botDir
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+		execCmd.Stdout = os.Stdout
+		execCmd.Stderr = os.Stderr
 
-		startErr := cmd.Start()
+		startErr := execCmd.Start()
 		if startErr != nil {
 			slog.Error("Failed to start local bot process", "err", startErr)
 			writeError(w, http.StatusInternalServerError, "failed to start bot locally")
@@ -227,7 +265,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		}
 
 		go func() {
-			waitErr := cmd.Wait()
+			waitErr := execCmd.Wait()
 			if waitErr != nil {
 				slog.Info("Local bot process exited", "name", botName, "err", waitErr)
 			} else {

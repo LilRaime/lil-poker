@@ -164,27 +164,38 @@ make lint
 
 ---
 
-## 🤖 Playing with AI Bots (Reinforcement Learning)
+## 🤖 Playing with AI Bots (MCCFR & Reinforcement Learning)
 
-Lil Poker is fully compatible with the reinforcement learning bot trained in the [lil-poker-rl](https://github.com/LilRaime/lil-poker-rl) repository. You can play against the bot either inside Docker containers or by running the bot agent script locally.
+Lil Poker supports two distinct AI bot implementations that can be spawned on demand:
+- **MCCFR Bot (Rust)** — Fast parallel MCCFR / CFR+ solver with Turn & River subgame resolving ([lil-poker-mccfr](https://github.com/LilRaime/lil-poker-mccfr)).
+- **PPO Bot (Python)** — Deep reinforcement learning neural network model ([lil-poker-rl](https://github.com/LilRaime/lil-poker-rl)).
 
-### Prerequisites
+### Prerequisites (Docker Images)
 
-You must first build the bot's Docker image locally:
-```bash
-cd ../lil-poker-rl # Navigate to the bot repository
-docker build -t lil-poker-rl .
-```
+Before spawning bots via the UI, build the corresponding Docker images:
 
-### Option A: Spawning Bots via UI (Docker)
+1. **Build MCCFR Bot (Rust)**:
+   ```bash
+   cd ../lil-poker-rs
+   docker build -t lil-poker-mccfr .
+   ```
 
-If you are running Lil Poker via Docker Compose (`make docker-up`), the Go API mounts the local `/var/run/docker.sock` to dynamically spawn bot containers on demand.
+2. **Build PPO Bot (Python)**:
+   ```bash
+   cd ../lil-poker-rl
+   docker build -t lil-poker-rl .
+   ```
 
-1. Open `http://localhost:8090` in your browser.
-2. Create or join a room.
-3. Click the **Add Bot** button inside the lobby panel.
-4. A new container named after the bot (e.g., `RL_Bot_453`) will be spun up.
-5. If the bot is kicked (by clicking the **×** button on its player card in the UI) or stands up, its container will cleanly exit and automatically delete itself.
+### Spawning Bots via Web UI
+
+If you run Lil Poker via Docker (`make docker-up`), the Go API mounts `/var/run/docker.sock` to dynamically spawn bot containers:
+
+1. Open `http://localhost:8090` in your browser and join a room.
+2. Click the **Add Bot ▾** dropdown button inside the table waiting panel.
+3. Select either:
+   - **⚡ MCCFR Bot** (Rust solver container `lil-poker-mccfr`)
+   - **🐍 PPO Bot** (Python RL container `lil-poker-rl`)
+4. When a bot is kicked (by clicking the **×** button on its player box in the UI), its container automatically exits and removes itself.
 
 ### Option B: Running Bots Locally (without Docker)
 

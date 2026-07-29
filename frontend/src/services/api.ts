@@ -121,8 +121,8 @@ export const pokerApi = {
     return fetchJson<MessageResponse>(roomUrl("/api/game/stand", roomId), "POST", { uuid });
   },
 
-  async addBot(roomId: string): Promise<MessageResponse> {
-    return fetchJson<MessageResponse>(roomUrl("/api/game/add-bot", roomId), "POST");
+  async addBot(roomId: string, botType: string = "mccfr"): Promise<MessageResponse> {
+    return fetchJson<MessageResponse>(roomUrl("/api/game/add-bot", roomId), "POST", { type: botType });
   },
 
   async setBlinds(smallBlind: number, bigBlind: number, roomId: string): Promise<MessageResponse> {

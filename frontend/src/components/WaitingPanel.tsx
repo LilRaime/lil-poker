@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { GameStateResponse } from "../types";
 import { BLIND_PRESETS } from "../constants";
 
@@ -8,7 +8,7 @@ interface WaitingPanelProps {
   onStart: () => void;
   onReset: () => void;
   onSetBlinds: (sb: number, bb: number) => void;
-  onAddBot: () => void;
+  onAddBot: (botType?: string) => void;
 }
 
 export default function WaitingPanel({
@@ -21,9 +21,21 @@ export default function WaitingPanel({
 }: WaitingPanelProps) {
   const canStart = isCreator && gameState.players.length >= 2;
   const [collapsed, setCollapsed] = useState(true);
+  const [showBotDropdown, setShowBotDropdown] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setShowBotDropdown(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   return (
-    <div className="mb-3 sm:mb-6 w-full max-w-2xl glass-panel rounded-2xl border border-white/5 shadow-xl overflow-hidden">
+    <div className="mb-3 sm:mb-6 w-full max-w-2xl glass-panel rounded-2xl border border-white/5 shadow-xl relative z-20">
       {/* ── Mobile compact header ── */}
       <div
         className="sm:hidden flex items-center justify-between px-4 py-2.5 cursor-pointer select-none active:bg-white/5 transition-colors"
@@ -76,10 +88,10 @@ export default function WaitingPanel({
                       onClick={() => isCreator && onSetBlinds(sb, bb)}
                       disabled={!isCreator}
                       className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-all ${active
-                          ? "bg-indigo-600/40 text-indigo-200 border-indigo-500"
-                          : isCreator
-                            ? "bg-slate-800 border-white/10 text-slate-300 hover:bg-slate-700 hover:text-white"
-                            : "bg-slate-800/40 text-slate-600 border-white/5 cursor-not-allowed"
+                        ? "bg-indigo-600/40 text-indigo-200 border-indigo-500"
+                        : isCreator
+                          ? "bg-slate-800 border-white/10 text-slate-300 hover:bg-slate-700 hover:text-white"
+                          : "bg-slate-800/40 text-slate-600 border-white/5 cursor-not-allowed"
                         }`}
                     >
                       {sb}/{bb}
@@ -90,31 +102,66 @@ export default function WaitingPanel({
             </div>
           </div>
 
-          <div className="flex gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2 shrink-0">
             {isCreator ? (
               <>
                 {gameState.players.length >= 2 && (
                   <button
                     onClick={onStart}
                     disabled={!canStart}
-                    className="flex-1 sm:flex-none px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 font-bold rounded-xl text-sm shadow transition-colors"
+                    className="px-4 sm:px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 font-bold rounded-xl text-sm shadow transition-colors whitespace-nowrap"
                   >
                     Start<span className="hidden sm:inline"> Deal</span>
                   </button>
                 )}
                 <button
                   onClick={onReset}
-                  className="flex-1 sm:flex-none px-4 py-2.5 bg-slate-800 hover:bg-slate-700 font-bold rounded-xl text-sm border border-white/5 transition-colors"
+                  className="px-3.5 sm:px-4 py-2.5 bg-slate-800 hover:bg-slate-700 font-bold rounded-xl text-sm border border-white/5 transition-colors whitespace-nowrap"
                 >
                   Reset<span className="hidden sm:inline"> Table</span>
                 </button>
-                <button
-                  onClick={onAddBot}
-                  disabled={gameState.players.length >= 8}
-                  className="flex-1 sm:flex-none px-4 py-2.5 bg-purple-950/50 hover:bg-purple-900/60 disabled:opacity-50 text-purple-300 border border-purple-500/20 hover:scale-105 active:scale-95 font-bold rounded-xl text-sm transition-all shadow-md"
-                >
-                  Add Bot
-                </button>
+                <div className="relative" ref={dropdownRef}>
+                  <button
+                    onClick={() => setShowBotDropdown(!showBotDropdown)}
+                    disabled={gameState.players.length >= 8}
+                    className="px-3.5 sm:px-4 py-2.5 bg-purple-950/60 hover:bg-purple-900/80 disabled:opacity-50 text-purple-200 border border-purple-500/30 hover:scale-[1.02] active:scale-95 font-bold rounded-xl text-sm transition-all shadow-md flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <span>Add Bot</span>
+                    <span className={`text-xs transition-transform duration-200 ${showBotDropdown ? "rotate-180" : ""}`}>▼</span>
+                  </button>
+
+                  {showBotDropdown && (
+                    <div className="absolute right-0 mt-2 w-56 bg-slate-900/95 border border-purple-500/30 rounded-xl shadow-2xl backdrop-blur-md z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+                      <button
+                        onClick={() => {
+                          onAddBot("mccfr");
+                          setShowBotDropdown(false);
+                        }}
+                        className="w-full px-4 py-3 text-left hover:bg-amber-900/40 flex items-center gap-3 transition-colors border-b border-white/5 group"
+                      >
+                        <span className="text-xl text-amber-400">⚡</span>
+                        <div>
+                          <div className="text-sm font-bold text-amber-300 group-hover:text-amber-200">MCCFR Bot</div>
+                          <div className="text-[11px] text-slate-400">Parallel CFR+ Solver</div>
+                        </div>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          onAddBot("ppo");
+                          setShowBotDropdown(false);
+                        }}
+                        className="w-full px-4 py-3 text-left hover:bg-emerald-900/40 flex items-center gap-3 transition-colors group"
+                      >
+                        <span className="text-xl">🐍</span>
+                        <div>
+                          <div className="text-sm font-bold text-emerald-200 group-hover:text-emerald-100">PPO Bot</div>
+                          <div className="text-[11px] text-slate-400">Neural Network RL</div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             ) : (
               <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-800/40 rounded-xl border border-white/5">

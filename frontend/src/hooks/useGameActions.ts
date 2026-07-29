@@ -24,7 +24,7 @@ export interface UseGameActionsReturn {
   handleSitInDirect: () => Promise<void>;
   handleRebuyAndSitIn: () => Promise<void>;
   handleStandUp: (targetUuid?: string) => Promise<void>;
-  handleAddBot: () => Promise<void>;
+  handleAddBot: (botType?: string) => Promise<void>;
   handleSetBlinds: (sb: number, bb: number) => Promise<void>;
   handleShowCardsToggle: (show: boolean) => Promise<void>;
 }
@@ -163,9 +163,9 @@ export function useGameActions({
     }
   }, [roomId, handleLeave, setErrorMessage]);
 
-  const handleAddBot = useCallback(async () => {
+  const handleAddBot = useCallback(async (botType: string = "mccfr") => {
     try {
-      await pokerApi.addBot(roomId);
+      await pokerApi.addBot(roomId, botType);
     } catch (err: any) {
       setErrorMessage(err.message);
     }

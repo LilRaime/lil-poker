@@ -33,14 +33,14 @@ const getSeatStyle = (index: number, scale: number): React.CSSProperties => {
   const isMobile = scale !== 1;
   const factor = isMobile ? 1 - scale : 0;
 
-  const edgeOffsetVertical = - (72 + 50 * factor) / scale;
-  const sideSeatOffset = - (92 + 35 * factor) / scale;
+  const edgeOffsetVertical = - (68 + 20 * factor) / scale;
+  const sideSeatOffset = - (110 + 20 * factor) / scale;
 
-  const cornerY = - (52 + 40 * factor) / scale;
-  const cornerX = (15 - 45 * factor) / scale;
+  const cornerY = - (58 + 20 * factor) / scale;
+  const cornerX = - (10 + 25 * factor) / scale;
 
-  const clampedSideEdge = isMobile ? Math.max(-48, sideSeatOffset) : sideSeatOffset;
-  const clampedCornerX = isMobile ? Math.max(-36, cornerX) : cornerX;
+  const clampedSideEdge = isMobile ? Math.max(-80, sideSeatOffset) : sideSeatOffset;
+  const clampedCornerX = isMobile ? Math.max(-45, cornerX) : cornerX;
 
   switch (index) {
     case 0:
