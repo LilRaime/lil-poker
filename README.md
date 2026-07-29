@@ -176,7 +176,7 @@ Before spawning bots via the UI, build the corresponding Docker images:
 
 1. **Build MCCFR Bot (Rust)**:
    ```bash
-   cd ../lil-poker-rs
+   cd ../lil-poker-mccfr 
    docker build -t lil-poker-mccfr .
    ```
 
