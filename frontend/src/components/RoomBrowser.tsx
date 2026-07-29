@@ -37,9 +37,21 @@ export default function RoomBrowser({ playerName, playerChips, onJoinRoom, onLog
   }, []);
 
   useEffect(() => {
-    fetchRooms();
+    let ignore = false;
+    pokerApi.listRooms().then((data) => {
+      if (!ignore) {
+        setRooms(data);
+        setLoading(false);
+      }
+    }).catch(() => {
+      if (!ignore) setLoading(false);
+    });
+
     const interval = setInterval(fetchRooms, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      ignore = true;
+      clearInterval(interval);
+    };
   }, [fetchRooms]);
 
   const handleCreateRoom = async (e: React.FormEvent) => {

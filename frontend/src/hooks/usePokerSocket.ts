@@ -21,7 +21,6 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
         wsRef.current.close();
         wsRef.current = null;
       }
-      setConnectionState("disconnected");
       return;
     }
 
@@ -77,6 +76,8 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
               const roomExists = rooms.some((r) => r.id === roomId);
               if (!roomExists) {
                 console.log(`Room ${roomId} no longer exists. Triggering onRoomNotFound.`);
+                setErrorMessage("The room was closed or the server restarted.");
+                setGameState(null);
                 if (onRoomNotFoundRef.current) {
                   onRoomNotFoundRef.current();
                 }

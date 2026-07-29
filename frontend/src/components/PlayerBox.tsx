@@ -113,24 +113,29 @@ const PlayerBoxComponent = function PlayerBox({
 
   useEffect(() => {
     if (!isPlayerActive || !actionDeadline) {
-      setTimeLeft(0);
       return;
     }
-
-    const remainingMs = actionDeadline - Date.now();
-    const remainingSeconds = Math.max(1, Math.round(remainingMs / 1000));
-    setTotalTime(remainingSeconds);
 
     const updateTimer = () => {
       const remaining = Math.max(0, Math.round((actionDeadline - Date.now()) / 1000));
       setTimeLeft(remaining);
     };
 
-    updateTimer();
+    const timerId = setTimeout(() => {
+      const remainingMs = actionDeadline - Date.now();
+      setTotalTime(Math.max(1, Math.round(remainingMs / 1000)));
+      updateTimer();
+    }, 0);
+
     const interval = setInterval(updateTimer, 500);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(timerId);
+      clearInterval(interval);
+    };
   }, [isPlayerActive, actionDeadline]);
+
+  const effectiveTimeLeft = isPlayerActive && actionDeadline ? timeLeft : 0;
 
   const color = getPlayerColor(player.id);
   const cfg = getLayoutConfig(positionIndex);
@@ -328,12 +333,12 @@ const PlayerBoxComponent = function PlayerBox({
           </span>
         ) : null}
 
-        {isPlayerActive && timeLeft > 0 && (
+        {isPlayerActive && effectiveTimeLeft > 0 && (
           <div className="w-full bg-slate-990/60 h-1 rounded-full mt-2 overflow-hidden border border-white/5 shadow-inner">
             <div
-              className={`h-full transition-all duration-500 ease-linear ${timeLeft <= 5 ? "bg-red-500 animate-pulse" : timeLeft <= 10 ? "bg-amber-500" : "bg-purple-500"
+              className={`h-full transition-all duration-500 ease-linear ${effectiveTimeLeft <= 5 ? "bg-red-500 animate-pulse" : effectiveTimeLeft <= 10 ? "bg-amber-500" : "bg-purple-500"
                 }`}
-              style={{ width: `${(timeLeft / totalTime) * 100}%` }}
+              style={{ width: `${(effectiveTimeLeft / totalTime) * 100}%` }}
             />
           </div>
         )}

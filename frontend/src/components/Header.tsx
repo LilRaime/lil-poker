@@ -55,7 +55,6 @@ export default function Header({
 
   useEffect(() => {
     if (!blindsRaiseDeadline || phase === "Waiting") {
-      setTimeUntilRaise(null);
       return;
     }
 
@@ -77,6 +76,8 @@ export default function Header({
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
   }, [blindsRaiseDeadline, phase]);
+
+  const displayTimeUntilRaise = (!blindsRaiseDeadline || phase === "Waiting") ? null : timeUntilRaise;
 
   return (
     <header className="glass-panel-heavy border-b border-white/5 py-1.5 px-3 sm:py-2.5 sm:px-6 flex justify-between items-center z-10 sticky top-0">
@@ -134,7 +135,7 @@ export default function Header({
                   </div>
                   {gameState.phase !== "Waiting" && gameState.blinds_raise_deadline > 0 && gameState.next_small_blind !== undefined && (
                     <div className="text-center">
-                      <div className="text-xxs text-slate-500 font-bold leading-none mb-1 whitespace-nowrap">{timeUntilRaise ?? ""}</div>
+                      <div className="text-xxs text-slate-500 font-bold leading-none mb-1 whitespace-nowrap">{displayTimeUntilRaise ?? ""}</div>
                       <div className="font-black text-slate-400 text-xs sm:text-sm leading-none whitespace-nowrap">
                         {gameState.next_small_blind === gameState.small_blind ? (
                           <span className="text-amber-500/75">cap</span>

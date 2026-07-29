@@ -60,8 +60,40 @@ export function useAuth() {
   }, []);
 
   useEffect(() => {
-    checkAuth();
-  }, [checkAuth]);
+    let ignore = false;
+    pokerApi.checkAuth()
+      .then((data) => {
+        if (!ignore) {
+          handleAuthSuccess(data.uuid, data.username, data.chips);
+        }
+      })
+      .catch((err: any) => {
+        if (ignore) return;
+        if (err?.status === 401) {
+          const guestUuid = localStorage.getItem("guest_uuid");
+          const guestPassword = localStorage.getItem("guest_password");
+          if (guestUuid && guestPassword) {
+            pokerApi.resumeGuest(guestUuid, guestPassword)
+              .then((data) => {
+                if (!ignore) {
+                  handleAuthSuccess(data.uuid, data.username, data.chips, true, guestPassword);
+                }
+              })
+              .catch(() => {
+                localStorage.removeItem("guest_uuid");
+                localStorage.removeItem("guest_password");
+                if (!ignore) handleClearAuth();
+              });
+            return;
+          }
+        }
+        handleClearAuth();
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [handleAuthSuccess, handleClearAuth]);
 
   return {
     playerId,

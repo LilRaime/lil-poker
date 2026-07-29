@@ -24,11 +24,13 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
   const clampRaise = (val: number) => Math.min(maxRaise, Math.max(minRaise, val));
 
   const [raiseAmount, setRaiseAmount] = useState(minRaise);
+  const [prevCurrentBet, setPrevCurrentBet] = useState(currentBet);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
+  if (currentBet !== prevCurrentBet) {
+    setPrevCurrentBet(currentBet);
     setRaiseAmount(Math.min(minRaise, maxRaise));
-  }, [currentBet, minRaise, maxRaise]);
+  }
 
   const handleButtonClick = useCallback(async (action: string, amount?: number) => {
     if (submitting) return;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Lobby from "./components/Lobby";
 import ActionPanel from "./components/ActionPanel";
@@ -29,11 +29,7 @@ export default function App() {
   const { currentRoomId, currentRoomCreatorId, enterRoom, leaveRoom, setRoomCreatorId } = useRoom();
 
   const { gameState, setGameState, errorMessage, setErrorMessage, connectionState, sendMessage } =
-    usePokerSocket(playerId, currentRoomId ?? "", () => {
-      setErrorMessage("The room was closed or the server restarted.");
-      leaveRoom();
-      setGameState(null);
-    });
+    usePokerSocket(playerId, currentRoomId ?? "", leaveRoom);
 
   useEffect(() => {
     if (gameState?.creator_id && gameState.creator_id !== currentRoomCreatorId) {
@@ -49,7 +45,7 @@ export default function App() {
     localStorage.setItem("auto_rebuy", String(autoRebuy));
   }, [autoRebuy]);
 
-  const [rebuying, setRebuying] = useState(false);
+  const rebuyingRef = useRef(false);
 
   const handleFullLeave = () => {
     leaveRoom();
@@ -125,13 +121,13 @@ export default function App() {
   }) satisfies UseGameActionsReturn;
 
   useEffect(() => {
-    if (autoRebuy && hero && hero.chips === 0 && hero.sitting_out && !rebuying) {
-      setRebuying(true);
+    if (autoRebuy && hero && hero.chips === 0 && hero.sitting_out && !rebuyingRef.current) {
+      rebuyingRef.current = true;
       handleRebuyAndSitIn().finally(() => {
-        setRebuying(false);
+        rebuyingRef.current = false;
       });
     }
-  }, [autoRebuy, hero, rebuying, handleRebuyAndSitIn]);
+  }, [autoRebuy, hero, handleRebuyAndSitIn]);
 
 
   const isShowdown = !!(
@@ -139,10 +135,11 @@ export default function App() {
     gameState?.last_winners?.length
   );
 
+  const lastWinners = gameState?.last_winners;
   const winningCards = useMemo(() => {
-    if (!isShowdown || !gameState?.last_winners) return [];
-    return gameState.last_winners.flatMap((w) => w.hand_cards ?? []);
-  }, [isShowdown, gameState?.last_winners]);
+    if (!isShowdown || !lastWinners) return [];
+    return lastWinners.flatMap((w) => w.hand_cards ?? []);
+  }, [isShowdown, lastWinners]);
 
   if (!playerId) {
     return <Auth onAuthSuccess={handleAuthSuccess} />;
