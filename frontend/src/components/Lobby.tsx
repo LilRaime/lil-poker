@@ -7,6 +7,7 @@ interface LobbyProps {
   onReset: () => void;
   onLogout: () => void;
   onRebuy: () => void;
+  isTournament?: boolean;
 }
 
 export default function Lobby({
@@ -16,6 +17,7 @@ export default function Lobby({
   onReset,
   onLogout,
   onRebuy,
+  isTournament = false,
 }: LobbyProps) {
   return (
     <div className="w-full max-w-md glass-panel p-5 sm:p-8 rounded-2xl shadow-2xl relative overflow-hidden border border-white/10 text-center animate-fade-in">
@@ -25,19 +27,21 @@ export default function Lobby({
       <div className="mb-6">
         <div className="text-5xl mb-4">👑</div>
         <h2 className="text-2xl font-black tracking-wide text-slate-100">Welcome, {playerName}!</h2>
-        <p className="text-indigo-400 font-extrabold text-sm mt-2 flex items-center justify-center">
-          Balance: <span className="text-amber-400 ml-1.5 text-base">{playerChips} 🪙</span>
-        </p>
+        {!isTournament && (
+          <p className="text-indigo-400 font-extrabold text-sm mt-2 flex items-center justify-center">
+            Balance: <span className="text-amber-400 ml-1.5 text-base">{playerChips.toLocaleString()} 🪙</span>
+          </p>
+        )}
       </div>
 
       <form onSubmit={onJoin} className="space-y-4 mt-6">
-        {playerChips < 10 ? (
+        {!isTournament && playerChips < 10 ? (
           <button
             type="button"
             onClick={onRebuy}
             className="w-full bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 py-3.5 rounded-xl font-bold tracking-wide shadow-lg hover:shadow-yellow-500/20 active:translate-y-px transition-all text-white"
           >
-            Claim Rebuy (1,000 🪙)
+            Claim Rebuy (10,000 🪙)
           </button>
         ) : (
           <button

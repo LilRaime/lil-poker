@@ -32,6 +32,9 @@ export default function Header({
   onStandUp,
 }: HeaderProps) {
   const [isLight, setIsLight] = useState(() => localStorage.getItem("theme") === "light");
+  const [feltTheme, setFeltTheme] = useState<"emerald" | "sapphire" | "burgundy" | "charcoal">(() => {
+    return (localStorage.getItem("felt_theme") as "emerald" | "sapphire" | "burgundy" | "charcoal") || "emerald";
+  });
   const [timeUntilRaise, setTimeUntilRaise] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,11 +45,32 @@ export default function Header({
     }
   }, [isLight]);
 
+  useEffect(() => {
+    document.body.classList.remove("felt-emerald", "felt-sapphire", "felt-burgundy", "felt-charcoal");
+    document.body.classList.add(`felt-${feltTheme}`);
+    localStorage.setItem("felt_theme", feltTheme);
+  }, [feltTheme]);
+
   const toggleTheme = () => {
     setIsLight((prev) => {
       const next = !prev;
       localStorage.setItem("theme", next ? "light" : "dark");
       return next;
+    });
+  };
+
+  const cycleFeltTheme = () => {
+    setFeltTheme((prev) => {
+      switch (prev) {
+        case "emerald":
+          return "sapphire";
+        case "sapphire":
+          return "burgundy";
+        case "burgundy":
+          return "charcoal";
+        default:
+          return "emerald";
+      }
     });
   };
 
@@ -179,9 +203,31 @@ export default function Header({
           >
             {isLight ? "🌙" : "☀️"}
           </button>
+          <button
+            onClick={cycleFeltTheme}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center bg-slate-800 border border-white/5 hover:bg-slate-700 transition-colors shadow-md"
+            title={`Felt Theme: ${feltTheme.charAt(0).toUpperCase() + feltTheme.slice(1)} (Click to switch)`}
+          >
+            <span
+              className={`w-3 h-3 rounded-full inline-block border border-white/20 transition-all ${
+                feltTheme === "emerald"
+                  ? "bg-emerald-500 shadow-[0_0_8px_#10b981]"
+                  : feltTheme === "sapphire"
+                    ? "bg-blue-500 shadow-[0_0_8px_#3b82f6]"
+                    : feltTheme === "burgundy"
+                      ? "bg-rose-500 shadow-[0_0_8px_#f43f5e]"
+                      : "bg-slate-400 shadow-[0_0_8px_#94a3b8]"
+              }`}
+            />
+          </button>
           <div className="text-right">
-            <div className="text-[10px] sm:text-xs font-semibold text-slate-300 leading-none">{playerName}</div>
-            {hero && <div className="text-[10px] sm:text-xs text-emerald-400 font-bold mt-0.5">{hero.chips} 🪙</div>}
+            <div className="text-[10px] sm:text-xs font-bold text-slate-200 leading-none">{playerName}</div>
+            {hero && (
+              <div className="text-[10px] sm:text-xs text-amber-300 font-mono font-black mt-1 flex items-center justify-end gap-1">
+                <span>🪙</span>
+                <span>{hero.chips.toLocaleString()}</span>
+              </div>
+            )}
           </div>
           {hero && (
             <div className="hidden sm:flex items-center gap-1 sm:gap-3">

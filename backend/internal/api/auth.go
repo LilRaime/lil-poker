@@ -279,7 +279,7 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 			player.RebuysRemaining--
 			rebuyAmount := r2.StartingChips
 			if rebuyAmount <= 0 {
-				rebuyAmount = 1000
+				rebuyAmount = 10000
 			}
 
 			player.Chips = rebuyAmount
@@ -311,7 +311,7 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 			rebuys = 3
 		}
 
-		err := s.updateUserChipsAndRebuys(user.UUID, 1000, rebuys-1)
+		err := s.updateUserChipsAndRebuys(user.UUID, 10000, rebuys-1)
 		if err != nil {
 			slog.Error("updateUserChipsAndRebuys failed", "uuid", user.UUID, "err", err)
 			writeError(w, http.StatusInternalServerError, "failed to update chips")
@@ -321,7 +321,7 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"uuid":             user.UUID,
 			"username":         user.Username,
-			"chips":            1000,
+			"chips":            10000,
 			"rebuys_remaining": rebuys - 1,
 		})
 	})(w, r)

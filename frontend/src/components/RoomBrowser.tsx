@@ -16,12 +16,12 @@ export default function RoomBrowser({ playerName, playerChips, onJoinRoom, onLog
 
   const [showCreate, setShowCreate] = useState(false);
   const [roomName, setRoomName] = useState("");
-  const [smallBlind, setSmallBlind] = useState(10);
-  const [bigBlind, setBigBlind] = useState(20);
+  const [smallBlind, setSmallBlind] = useState(50);
+  const [bigBlind, setBigBlind] = useState(100);
   const [creating, setCreating] = useState(false);
   const [blindEscalationMins, setBlindEscalationMins] = useState(5);
   const [chipMode, setChipMode] = useState<"tournament" | "persistent">("tournament");
-  const [startingChips, setStartingChips] = useState(1000);
+  const [startingChips, setStartingChips] = useState(10000);
 
   const [joinCode, setJoinCode] = useState("");
   const [showJoinCode, setShowJoinCode] = useState(false);

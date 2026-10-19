@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const startingChips = 1000
+const startingChips = 10000
 
 type User struct {
 	UUID            string `json:"uuid"`

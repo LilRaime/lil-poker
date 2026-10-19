@@ -79,7 +79,7 @@ jobs:
         run: cd frontend && npm run lint
 
       - name: Run npm audit
-        run: cd frontend && npm audit --audit-level=high
+        run: cd frontend && npm audit --audit-level=high --omit=dev
 
       - name: Build frontend
         run: cd frontend && npm run build

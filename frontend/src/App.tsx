@@ -213,6 +213,7 @@ export default function App() {
             onReset={handleResetGame}
             onLogout={handleLeave}
             onRebuy={handleRebuy}
+            isTournament={gameState ? gameState.starting_chips > 0 : false}
           />
         ) : (
           <div className="w-full grid grid-cols-1 lg:grid-cols-4 gap-6 items-start my-1 sm:my-1.5">

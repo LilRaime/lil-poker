@@ -47,10 +47,10 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 			req.Name = defaultName
 		}
 		if req.SmallBlind <= 0 {
-			req.SmallBlind = 10
+			req.SmallBlind = 50
 		}
 		if req.BigBlind <= 0 {
-			req.BigBlind = 20
+			req.BigBlind = 100
 		}
 		if req.BigBlind < req.SmallBlind {
 			writeError(w, http.StatusBadRequest, "big blind must be greater than or equal to small blind")
@@ -67,7 +67,7 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		startingChips := 1000
+		startingChips := 10000
 		if req.StartingChips != nil {
 			startingChips = *req.StartingChips
 			if startingChips < 0 {
@@ -101,10 +101,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.SmallBlind <= 0 {
-			req.SmallBlind = 10
+			req.SmallBlind = 50
 		}
 		if req.BigBlind <= 0 {
-			req.BigBlind = 20
+			req.BigBlind = 100
 		}
 		if req.BigBlind < req.SmallBlind {
 			writeError(w, http.StatusBadRequest, "big blind must be greater than or equal to small blind")

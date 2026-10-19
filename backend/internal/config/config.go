@@ -45,8 +45,8 @@ func LoadConfig() Config {
 
 	sbStr := os.Getenv("SMALL_BLIND")
 	bbStr := os.Getenv("BIG_BLIND")
-	sb := 10
-	bb := 20
+	sb := 50
+	bb := 100
 	if val, err := strconv.Atoi(sbStr); err == nil && val > 0 {
 		sb = val
 	}

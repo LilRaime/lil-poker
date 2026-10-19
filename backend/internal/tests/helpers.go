@@ -23,7 +23,7 @@ type RoomInfo = room.RoomInfo
 type Config = config.Config
 type Server = api.Server
 
-const rebuyAmount = 1000
+const rebuyAmount = 10000
 
 type CreateRoomRequest = api.CreateRoomRequest
 type CreateGameRequest = api.CreateGameRequest

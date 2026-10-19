@@ -61,7 +61,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
         throw new Error(data.error || "Authentication failed");
       }
 
-      onAuthSuccess(data.uuid, data.username, data.chips || 1000, mode === "guest", data.password);
+      onAuthSuccess(data.uuid, data.username, data.chips || 10000, mode === "guest", data.password);
     } catch (err: any) {
       setError(err.message);
     } finally {

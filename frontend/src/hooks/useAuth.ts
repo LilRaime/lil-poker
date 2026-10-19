@@ -3,7 +3,7 @@ import { pokerApi } from "../services/api";
 
 export function useAuth() {
   const [playerName, setPlayerName] = useState<string>(() => localStorage.getItem("poker_name") || "");
-  const [playerChips, setPlayerChips] = useState<number>(() => Number(localStorage.getItem("poker_chips")) || 1000);
+  const [playerChips, setPlayerChips] = useState<number>(() => Number(localStorage.getItem("poker_chips")) || 10000);
   const [playerId, setPlayerId] = useState<string>(() => localStorage.getItem("poker_id") || "");
 
   const handleAuthSuccess = useCallback((uuid: string, username: string, chips: number, isGuest?: boolean, guestPassword?: string) => {

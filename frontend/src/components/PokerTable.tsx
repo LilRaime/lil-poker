@@ -5,15 +5,15 @@ import PlayerBox from "./PlayerBox";
 import { useFlyingChips } from "../hooks/useFlyingChips";
 
 const EmptyCardSlot = memo(function EmptyCardSlot({ scale = 1 }: { scale?: number }) {
-  const width = Math.max(32, 48 * scale) / scale;
-  const height = Math.max(48, 72 * scale) / scale;
-  const fontSize = Math.max(8, 12 * scale) / scale;
+  const width = Math.max(34, 54 * scale) / scale;
+  const height = Math.max(48, 76 * scale) / scale;
+  const fontSize = Math.max(10, 16 * scale) / scale;
   return (
     <div
       style={{ width: `${width}px`, height: `${height}px` }}
-      className="border-2 border-dashed border-white/10 rounded-lg flex items-center justify-center"
+      className="border border-white/10 bg-slate-950/20 rounded-[7px] sm:rounded-[9px] flex items-center justify-center shadow-inner relative overflow-hidden"
     >
-      <span style={{ fontSize: `${fontSize}px` }} className="text-white/5 font-semibold">Card</span>
+      <span style={{ fontSize: `${fontSize}px` }} className="text-white/10 font-black select-none">♠</span>
     </div>
   );
 });
@@ -164,35 +164,16 @@ export default function PokerTable({
         >
           <div className="absolute inset-2 border-2 border-white/5 rounded-full pointer-events-none opacity-20" />
 
-          <div className="flex flex-col items-center glass-panel px-4 py-3.5 rounded-xl shadow-2xl border border-white/5 z-0">
-            <div className="flex items-center space-x-2 bg-slate-900/80 border border-amber-500/20 px-4 py-2 rounded-full mb-2 shadow-inner">
-              <span className="text-yellow-400 text-base">🪙</span>
-              <span className="text-[10px] uppercase tracking-widest text-slate-400">Pot:</span>
-              <span key={gameState.pot} className="font-black text-amber-100 text-base animate-pot-pop">
-                {gameState.pot}
+          <div className="flex flex-col items-center glass-panel-heavy px-5 py-3.5 rounded-2xl shadow-2xl border border-white/10 z-0">
+            <div className="flex items-center space-x-2 bg-gradient-to-r from-slate-950/90 via-slate-900/90 to-slate-950/90 border border-amber-500/30 px-5 py-1.5 rounded-full mb-3 shadow-2xl backdrop-blur-md">
+              <span className="text-amber-400 text-base drop-shadow-[0_0_8px_rgba(245,158,11,0.5)]">🪙</span>
+              <span className="text-[10px] uppercase tracking-widest text-slate-400 font-extrabold">Pot:</span>
+              <span key={gameState.pot} className="font-mono font-black text-amber-200 text-base animate-pot-pop drop-shadow-sm">
+                {gameState.pot.toLocaleString()}
               </span>
             </div>
 
-            {gameState.sub_pots && gameState.sub_pots.length > 1 && (
-              <div className="flex flex-wrap justify-center gap-1.5 mb-2 max-w-[280px]">
-                {gameState.sub_pots.map((sp, idx) => (
-                  <div
-                    key={idx}
-                    className="text-[10px] bg-slate-800/80 border border-white/5 px-2 py-0.5 rounded-md text-slate-300 flex items-center space-x-1 cursor-help group relative shadow-sm"
-                  >
-                    <span className="font-semibold text-yellow-400/90">
-                      {idx === 0 ? "Main" : `Side ${idx}`}:
-                    </span>
-                    <span>{sp.amount}</span>
-                    <div className="invisible group-hover:visible absolute bottom-full left-1/2 transform -translate-x-1/2 mb-1.5 px-2 py-1 bg-slate-950/95 text-slate-200 text-[9px] rounded shadow-xl whitespace-nowrap z-50 border border-white/10 pointer-events-none">
-                      {sp.contributors.join(", ")}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex space-x-2 min-h-[96px] items-center justify-center">
+            <div className="flex space-x-2 min-h-[82px] items-center justify-center">
               {gameState.board && gameState.board.length > 0 ? (
                 <>
                   {gameState.board.map((card, i) => {
@@ -232,6 +213,7 @@ export default function PokerTable({
             const isDealer = player ? gameState.players[gameState.dealer_idx]?.id === player.id : false;
             const isSmallBlind = player ? !!player.is_small_blind : false;
             const isBigBlind = player ? !!player.is_big_blind : false;
+            const isWinner = player ? gameState.last_winners?.some((w) => w.player_id === player.id) : false;
 
             const seatStyle = getSeatStyle(positionIndex, scale);
 
@@ -263,6 +245,7 @@ export default function PokerTable({
                     isCreator={isCreator}
                     onKick={onKick}
                     currentUserId={playerId}
+                    isWinner={isWinner}
                   />
                 ) : (
                   <div
@@ -270,51 +253,65 @@ export default function PokerTable({
                       width: `${(Math.max(66, 112 * scale) / scale)}px`,
                       height: `${(Math.max(75, 125 * scale) / scale)}px`,
                     } : undefined}
-                    className="w-28 sm:w-32 h-[125px] flex items-center justify-center"
+                    className="w-28 sm:w-32 h-[125px] flex items-center justify-center select-none"
                   >
-                    <div
-                      style={scale !== 1 ? {
-                        width: `${(Math.max(62, 96 * scale) / scale)}px`,
-                        padding: `${(Math.max(4, 10 * scale) / scale)}px`,
-                        borderRadius: `${(Math.max(6, 16 * scale) / scale)}px`,
-                      } : undefined}
-                      className="w-24 sm:w-28 rounded-2xl border border-dashed border-white/10 bg-slate-950/20 p-2.5 flex flex-col items-center justify-center text-center backdrop-blur-sm transition-all duration-300"
-                    >
-                      <span
+                    {!hero ? (
+                      <div
+                        onClick={() => onJoin(seatIdx)}
                         style={scale !== 1 ? {
-                          fontSize: `${Math.max(8, 10 * scale) / scale}px`,
-                          marginBottom: `${Math.max(3, 6 * scale) / scale}px`,
+                          width: `${(Math.max(62, 96 * scale) / scale)}px`,
+                          padding: `${(Math.max(6, 10 * scale) / scale)}px`,
+                          borderRadius: `${(Math.max(8, 16 * scale) / scale)}px`,
                         } : undefined}
-                        className="text-[10px] text-slate-500 font-extrabold uppercase tracking-wider mb-1.5"
+                        className="w-24 sm:w-28 rounded-2xl border border-dashed border-white/20 hover:border-purple-400 bg-slate-950/40 hover:bg-slate-900/70 p-2.5 flex flex-col items-center justify-center text-center backdrop-blur-md transition-all duration-300 group shadow-lg hover:shadow-[0_0_20px_rgba(168,85,247,0.25)] cursor-pointer active:scale-95"
                       >
-                        Seat {seatIdx + 1}
-                      </span>
-                      {!hero ? (
-                        <button
-                          onClick={() => onJoin(seatIdx)}
-                          style={scale !== 1 ? {
-                            fontSize: `${Math.max(7.5, 9.5 * scale) / scale}px`,
-                            paddingLeft: `${Math.max(4, 8 * scale) / scale}px`,
-                            paddingRight: `${Math.max(4, 8 * scale) / scale}px`,
-                            paddingTop: `${Math.max(3, 6 * scale) / scale}px`,
-                            paddingBottom: `${Math.max(3, 6 * scale) / scale}px`,
-                            borderRadius: `${Math.max(4, 8 * scale) / scale}px`,
-                          } : undefined}
-                          className="text-xxxxs sm:text-xxs px-2 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-500/40 text-purple-300 border border-purple-500/20 hover:scale-105 active:scale-95 transition-all font-black uppercase tracking-wider shadow-md"
-                        >
-                          + Sit Here
-                        </button>
-                      ) : (
+                        <div className="w-6 h-6 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-300 group-hover:scale-110 flex items-center justify-center font-black text-xs mb-1 transition-transform">
+                          +
+                        </div>
                         <span
                           style={scale !== 1 ? {
-                            fontSize: `${Math.max(8, 10 * scale) / scale}px`,
+                            fontSize: `${Math.max(7.5, 9.5 * scale) / scale}px`,
                           } : undefined}
-                          className="text-xxs text-slate-600 italic font-bold uppercase tracking-wider"
+                          className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider leading-tight"
+                        >
+                          Seat {seatIdx + 1}
+                        </span>
+                        <span
+                          style={scale !== 1 ? {
+                            fontSize: `${Math.max(7.5, 9 * scale) / scale}px`,
+                          } : undefined}
+                          className="text-[10px] text-purple-300 font-black uppercase tracking-wider group-hover:text-purple-200 mt-0.5"
+                        >
+                          Sit Here
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        style={scale !== 1 ? {
+                          width: `${(Math.max(60, 92 * scale) / scale)}px`,
+                          padding: `${(Math.max(4, 8 * scale) / scale)}px`,
+                          borderRadius: `${(Math.max(6, 16 * scale) / scale)}px`,
+                        } : undefined}
+                        className="w-24 sm:w-28 rounded-2xl border border-white/5 bg-slate-950/20 opacity-35 hover:opacity-60 p-2 flex flex-col items-center justify-center text-center backdrop-blur-sm transition-opacity"
+                      >
+                        <span
+                          style={scale !== 1 ? {
+                            fontSize: `${Math.max(7.5, 9.5 * scale) / scale}px`,
+                          } : undefined}
+                          className="text-[10px] text-slate-500 font-bold uppercase tracking-wider"
+                        >
+                          Seat {seatIdx + 1}
+                        </span>
+                        <span
+                          style={scale !== 1 ? {
+                            fontSize: `${Math.max(7, 8.5 * scale) / scale}px`,
+                          } : undefined}
+                          className="text-[9px] text-slate-600 font-semibold uppercase tracking-wider"
                         >
                           Empty
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
