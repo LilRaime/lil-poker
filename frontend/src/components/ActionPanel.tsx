@@ -5,9 +5,17 @@ interface ActionPanelProps {
   gameState: GameStateResponse;
   playerId: string;
   onAction: (action: string, amount?: number) => void;
+  showCards?: boolean;
+  onShowCardsToggle?: (show: boolean) => void;
 }
 
-export default function ActionPanel({ gameState, playerId, onAction }: ActionPanelProps) {
+export default function ActionPanel({
+  gameState,
+  playerId,
+  onAction,
+  showCards,
+  onShowCardsToggle,
+}: ActionPanelProps) {
   const hero = gameState.players.find((p) => p.id === playerId);
   const isHeroActive =
     gameState.active_player_id
@@ -16,27 +24,44 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
 
   const currentBet = gameState.current_bet;
   const heroBet = hero?.bet || 0;
-  const toCall = currentBet - heroBet;
+  const toCall = Math.max(0, currentBet - heroBet);
   const heroChips = hero?.chips || 0;
+  const effectiveCall = Math.min(toCall, heroChips);
 
-  const minRaise = currentBet + gameState.big_blind;
+  const lastRaiseSize =
+    gameState.last_raise_size && gameState.last_raise_size > 0
+      ? gameState.last_raise_size
+      : gameState.big_blind;
+  const minRaise =
+    gameState.min_raise && gameState.min_raise > 0
+      ? gameState.min_raise
+      : currentBet + lastRaiseSize;
   const maxRaise = heroChips + heroBet;
+
   const clampRaise = useCallback(
     (val: number) => Math.min(maxRaise, Math.max(minRaise, val)),
     [maxRaise, minRaise]
   );
 
-  const [customRaiseAmount, setCustomRaiseAmount] = useState<number | null>(null);
+  const draftKey = `${gameState.hand_count}:${gameState.phase}:${currentBet}:${minRaise}`;
+  const [raiseDraft, setRaiseDraft] = useState<{ key: string; amount: number } | null>(null);
+  const [inputDraft, setInputDraft] = useState<{ key: string; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const raiseAmount = customRaiseAmount !== null ? clampRaise(customRaiseAmount) : minRaise;
+  const raiseAmount =
+    raiseDraft && raiseDraft.key === draftKey ? clampRaise(raiseDraft.amount) : clampRaise(minRaise);
+
   const setRaiseAmount = (val: number | ((prev: number) => number)) => {
-    if (typeof val === "function") {
-      setCustomRaiseAmount((prev) => clampRaise(val(prev !== null ? clampRaise(prev) : minRaise)));
-    } else {
-      setCustomRaiseAmount(clampRaise(val));
-    }
+    const nextVal =
+      typeof val === "function"
+        ? clampRaise(val(raiseDraft && raiseDraft.key === draftKey ? clampRaise(raiseDraft.amount) : minRaise))
+        : clampRaise(val);
+    setRaiseDraft({ key: draftKey, amount: nextVal });
+    setInputDraft(null);
   };
+
+  const displayInputValue =
+    inputDraft && inputDraft.key === draftKey ? inputDraft.text : String(raiseAmount);
 
   const handleButtonClick = useCallback(
     async (action: string, amount?: number) => {
@@ -64,7 +89,7 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
           handleButtonClick(toCall === 0 ? "check" : "call");
           break;
         case "r":
-          if (heroChips > toCall && raiseAmount >= minRaise) {
+          if (heroChips > toCall && minRaise <= maxRaise && raiseAmount >= minRaise) {
             handleButtonClick("raise", raiseAmount);
           }
           break;
@@ -73,7 +98,7 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
           break;
       }
     },
-    [isHeroActive, submitting, toCall, heroChips, raiseAmount, minRaise, handleButtonClick]
+    [isHeroActive, submitting, toCall, heroChips, raiseAmount, minRaise, maxRaise, handleButtonClick]
   );
 
   useEffect(() => {
@@ -82,28 +107,27 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
   }, [handleKeyDown]);
 
   const potOdds = useMemo(() => {
-    if (toCall <= 0) return null;
-    const totalPotAfterCall = gameState.pot + toCall;
-    return totalPotAfterCall > 0 ? Math.round((toCall / totalPotAfterCall) * 100) : 0;
-  }, [toCall, gameState.pot]);
+    if (effectiveCall <= 0) return null;
+    const totalPotAfterCall = gameState.pot + effectiveCall;
+    return totalPotAfterCall > 0 ? Math.round((effectiveCall / totalPotAfterCall) * 100) : 0;
+  }, [effectiveCall, gameState.pot]);
 
   const quickPresets = useMemo(() => {
     const bb = gameState.big_blind || 20;
-    const presets: Array<{ label: string; val: number }> = [
-      { label: "Min", val: minRaise },
-    ];
+    const presets: Array<{ label: string; val: number }> = [{ label: "Min", val: minRaise }];
 
     if (currentBet <= bb && minRaise < bb * 2.5 && bb * 2.5 <= maxRaise) {
       presets.push({ label: "2.5x", val: clampRaise(Math.round(bb * 2.5)) });
     }
 
-    if (currentBet <= bb && minRaise < bb * 3 && bb * 3 <= maxRaise) {
-      presets.push({ label: "3x", val: clampRaise(Math.round(bb * 3)) });
-    }
-
     const halfPot = clampRaise(Math.floor(gameState.pot / 2) + currentBet);
     if (halfPot > minRaise && halfPot < maxRaise) {
-      presets.push({ label: "1/2 Pot", val: halfPot });
+      presets.push({ label: "½ pot", val: halfPot });
+    }
+
+    const threeQuarterPot = clampRaise(Math.floor((gameState.pot * 3) / 4) + currentBet);
+    if (threeQuarterPot > minRaise && threeQuarterPot < maxRaise) {
+      presets.push({ label: "¾ pot", val: threeQuarterPot });
     }
 
     const fullPot = clampRaise(gameState.pot + currentBet);
@@ -121,6 +145,30 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
     });
   }, [minRaise, maxRaise, currentBet, gameState.big_blind, gameState.pot, clampRaise]);
 
+  const showCardsToggle =
+    hero && !hero.sitting_out && onShowCardsToggle !== undefined ? (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={Boolean(showCards)}
+        onClick={() => onShowCardsToggle(!showCards)}
+        className={`h-7 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors select-none ${
+          showCards
+            ? "bg-accent/15 border-accent/50 text-accent"
+            : "bg-subtle border-rim text-ink-muted hover:text-ink hover:border-rim-strong"
+        }`}
+      >
+        <span
+          className={`w-6 h-3.5 rounded-full p-0.5 transition-colors flex items-center ${
+            showCards ? "bg-accent justify-end" : "bg-rim-strong justify-start"
+          }`}
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-surface shadow-sm" />
+        </span>
+        <span>Show cards</span>
+      </button>
+    ) : null;
+
   if (!isHeroActive) {
     const activePlayer = gameState.players.find((p) =>
       gameState.active_player_id
@@ -130,104 +178,123 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
     const activeName = activePlayer?.name || gameState.active_name || "opponent";
 
     return (
-      <div className="bg-slate-900/60 border border-white/5 py-3.5 px-4 rounded-2xl flex items-center justify-center gap-2.5 text-center text-xs sm:text-sm font-semibold text-slate-400 backdrop-blur-sm shadow-lg">
-        <span className="w-2 h-2 rounded-full bg-purple-500 animate-ping inline-block" />
-        <span>
-          Waiting for <span className="text-purple-300 font-bold">{activeName}</span> to act...
-        </span>
+      <div className="w-full max-w-3xl mt-6 flex items-center justify-center gap-3">
+        <div className="bg-surface border border-rim py-2.5 px-4 rounded-xl flex items-center gap-2.5 text-xs font-mono text-ink-muted">
+          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+          <span>
+            Waiting for <span className="text-ink font-medium">{activeName}</span>
+          </span>
+        </div>
+        {showCardsToggle}
       </div>
     );
   }
 
-  const btnBaseClass =
-    "relative py-3.5 px-3 sm:px-5 font-black rounded-xl text-sm sm:text-base transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed select-none active:scale-[0.97] border shadow-lg hover:shadow-xl flex items-center justify-center";
+  const canRaise = heroChips > toCall && minRaise <= maxRaise;
 
   return (
-    <div className="flex flex-col space-y-3.5 animate-slide-up">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+    <div className="w-full max-w-3xl mt-6 flex flex-col items-center gap-2.5 animate-slide-up">
+      <div className="w-full flex flex-wrap items-center justify-center gap-2">
         <button
+          type="button"
           disabled={submitting}
           onClick={() => handleButtonClick("fold")}
-          className={`${btnBaseClass} bg-gradient-to-b from-rose-950/80 to-red-950/90 hover:from-rose-900/80 hover:to-red-900/90 border-red-500/40 text-red-200 hover:text-white hover:border-red-400/80`}
+          className="h-11 px-4 sm:px-5 rounded-xl bg-surface hover:bg-elevated border border-rim-strong hover:border-rose-500/50 text-ink hover:text-rose-400 text-sm font-medium transition-colors disabled:opacity-40 flex items-center gap-2 active:scale-[0.98]"
         >
           <span>Fold</span>
-          <kbd className="hidden sm:inline-block ml-1.5 px-1.5 py-0.5 text-[10px] bg-black/40 border border-red-500/30 rounded font-mono text-red-300 font-normal">
+          <kbd className="hidden sm:inline-block font-mono text-[10px] text-ink-dim border border-rim px-1.5 py-0.5 rounded">
             F
           </kbd>
         </button>
 
         {toCall === 0 ? (
           <button
+            type="button"
             disabled={submitting}
             onClick={() => handleButtonClick("check")}
-            className={`${btnBaseClass} bg-gradient-to-b from-blue-950/80 to-indigo-950/90 hover:from-blue-900/80 hover:to-indigo-900/90 border-blue-500/40 text-blue-200 hover:text-white hover:border-blue-400/80`}
+            className="h-11 px-4 sm:px-5 rounded-xl bg-surface hover:bg-elevated border border-rim-strong hover:border-ink-muted text-ink text-sm font-medium transition-colors disabled:opacity-40 flex items-center gap-2 active:scale-[0.98]"
           >
             <span>Check</span>
-            <kbd className="hidden sm:inline-block ml-1.5 px-1.5 py-0.5 text-[10px] bg-black/40 border border-blue-500/30 rounded font-mono text-blue-300 font-normal">
+            <kbd className="hidden sm:inline-block font-mono text-[10px] text-ink-dim border border-rim px-1.5 py-0.5 rounded">
               C
             </kbd>
           </button>
         ) : (
           <button
+            type="button"
             disabled={submitting}
             onClick={() => handleButtonClick("call")}
-            className={`${btnBaseClass} bg-gradient-to-b from-emerald-950/80 to-teal-950/90 hover:from-emerald-900/80 hover:to-teal-900/90 border-emerald-500/40 text-emerald-200 hover:text-white hover:border-emerald-400/80 flex flex-col items-center justify-center leading-tight`}
+            className="h-11 px-4 sm:px-5 rounded-xl bg-surface hover:bg-elevated border border-rim-strong hover:border-accent/60 text-ink text-sm font-medium transition-colors disabled:opacity-40 flex items-center gap-2 active:scale-[0.98]"
           >
-            <div className="flex items-center">
-              <span>Call ({toCall.toLocaleString()})</span>
-              <kbd className="hidden sm:inline-block ml-1.5 px-1.5 py-0.5 text-[10px] bg-black/40 border border-emerald-500/30 rounded font-mono text-emerald-300 font-normal">
-                C
-              </kbd>
-            </div>
+            <span>Call</span>
+            <span className="font-mono tabular-nums text-ink-muted">{effectiveCall.toLocaleString()}</span>
             {potOdds !== null && (
-              <span className="text-[10px] text-emerald-300/80 font-bold leading-none mt-1">
-                Odds: {potOdds}% pot
+              <span className="hidden md:inline font-mono text-[10px] text-ink-dim tabular-nums">
+                ({potOdds}%)
               </span>
             )}
-          </button>
-        )}
-
-        {heroChips > toCall && (
-          <button
-            disabled={submitting}
-            onClick={() => handleButtonClick("raise", raiseAmount)}
-            className={`${btnBaseClass} bg-gradient-to-b from-purple-950/80 to-violet-950/90 hover:from-purple-900/80 hover:to-violet-900/90 border-purple-500/40 text-purple-200 hover:text-white hover:border-purple-400/80`}
-          >
-            <span>Raise ({raiseAmount.toLocaleString()})</span>
-            <kbd className="hidden sm:inline-block ml-1.5 px-1.5 py-0.5 text-[10px] bg-black/40 border border-purple-500/30 rounded font-mono text-purple-300 font-normal">
-              R
+            <kbd className="hidden sm:inline-block font-mono text-[10px] text-ink-dim border border-rim px-1.5 py-0.5 rounded">
+              C
             </kbd>
           </button>
         )}
 
-        <button
-          disabled={submitting}
-          onClick={() => handleButtonClick("all_in")}
-          className={`${btnBaseClass} bg-gradient-to-b from-amber-950/80 to-yellow-950/90 hover:from-amber-900/80 hover:to-yellow-900/90 border-amber-500/40 text-amber-200 hover:text-white hover:border-amber-400/80`}
-        >
-          <span>All-In</span>
-          <kbd className="hidden sm:inline-block ml-1.5 px-1.5 py-0.5 text-[10px] bg-black/40 border border-amber-500/30 rounded font-mono text-amber-300 font-normal">
-            A
-          </kbd>
-        </button>
+        {canRaise && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {quickPresets.map(({ label, val }) => (
+              <button
+                key={label}
+                type="button"
+                disabled={submitting}
+                onClick={() => setRaiseAmount(val)}
+                className={`h-11 px-3 rounded-xl font-mono text-xs transition-colors border ${
+                  raiseAmount === val
+                    ? "bg-elevated border-accent text-accent"
+                    : "bg-subtle hover:bg-surface border-rim text-ink-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {canRaise ? (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => handleButtonClick("raise", raiseAmount)}
+            className="h-11 px-5 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink text-sm font-semibold transition-colors disabled:opacity-40 flex items-center gap-2 shadow-lg shadow-accent/15 active:scale-[0.98]"
+          >
+            <span>Raise</span>
+            <span className="font-mono tabular-nums">{raiseAmount.toLocaleString()}</span>
+            <kbd className="hidden sm:inline-block font-mono text-[10px] border border-accent-ink/25 px-1.5 py-0.5 rounded opacity-80">
+              R
+            </kbd>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => handleButtonClick("all_in")}
+            className="h-11 px-5 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink text-sm font-semibold transition-colors disabled:opacity-40 flex items-center gap-2 shadow-lg shadow-accent/15 active:scale-[0.98]"
+          >
+            <span>All-In</span>
+            <kbd className="hidden sm:inline-block font-mono text-[10px] border border-accent-ink/25 px-1.5 py-0.5 rounded opacity-80">
+              A
+            </kbd>
+          </button>
+        )}
       </div>
 
-      {heroChips > toCall && minRaise <= maxRaise && (
-        <div className="bg-slate-900/90 border border-white/10 rounded-2xl p-3.5 flex flex-col space-y-2.5 backdrop-blur-md shadow-xl">
-          <div className="flex justify-between items-center text-2xs text-slate-400 font-bold uppercase tracking-wider">
-            <span className="text-slate-400 font-mono">Min: {minRaise.toLocaleString()}</span>
-            <span className="text-purple-300 font-black text-xs sm:text-sm bg-purple-950/60 border border-purple-500/30 px-3 py-0.5 rounded-full shadow-inner">
-              Raise: {raiseAmount.toLocaleString()} 🪙
-            </span>
-            <span className="text-slate-400 font-mono">Max: {maxRaise.toLocaleString()}</span>
-          </div>
-
-          <div className="flex items-center gap-2.5">
+      <div className="w-full max-w-xl flex flex-wrap items-center justify-center gap-2 bg-surface/90 border border-rim rounded-xl px-3 py-2">
+        {canRaise && (
+          <>
             <button
               type="button"
               disabled={submitting || raiseAmount <= minRaise}
               onClick={() => setRaiseAmount((prev) => clampRaise(prev - gameState.big_blind))}
-              className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-black text-sm flex items-center justify-center border border-white/10 transition-colors shadow-sm"
+              className="w-7 h-7 rounded-lg bg-elevated hover:bg-rim disabled:opacity-35 text-ink font-mono text-sm flex items-center justify-center border border-rim transition-colors"
               title="Decrease by 1 BB"
             >
               -
@@ -240,38 +307,49 @@ export default function ActionPanel({ gameState, playerId, onAction }: ActionPan
               step={Math.max(1, Math.floor(gameState.big_blind / 2))}
               value={raiseAmount}
               onChange={(e) => setRaiseAmount(Number(e.target.value))}
-              className="flex-1 accent-purple-500 cursor-pointer disabled:opacity-50"
+              className="flex-1 min-w-[120px] cursor-pointer disabled:opacity-50"
             />
             <button
               type="button"
               disabled={submitting || raiseAmount >= maxRaise}
               onClick={() => setRaiseAmount((prev) => clampRaise(prev + gameState.big_blind))}
-              className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-black text-sm flex items-center justify-center border border-white/10 transition-colors shadow-sm"
+              className="w-7 h-7 rounded-lg bg-elevated hover:bg-rim disabled:opacity-35 text-ink font-mono text-sm flex items-center justify-center border border-rim transition-colors"
               title="Increase by 1 BB"
             >
               +
             </button>
-          </div>
-
-          <div className="flex justify-between gap-1.5 mt-1">
-            {quickPresets.map(({ label, val }) => (
-              <button
-                key={label}
-                disabled={submitting}
-                type="button"
-                onClick={() => setRaiseAmount(val)}
-                className={`flex-1 py-1.5 sm:py-2 px-1 sm:px-2.5 text-[10px] sm:text-xs font-black rounded-lg transition-all border shadow-sm ${raiseAmount === val
-                  ? "bg-purple-600 text-white border-purple-400 shadow-purple-500/30"
-                  : "bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-white/10"
-                  }`}
-              >
-                {label} ({val.toLocaleString()})
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+            <input
+              type="number"
+              min={minRaise}
+              max={maxRaise}
+              value={displayInputValue}
+              disabled={submitting}
+              onChange={(e) => {
+                const text = e.target.value;
+                setInputDraft({ key: draftKey, text });
+                const parsed = Number(text);
+                if (text !== "" && !Number.isNaN(parsed)) {
+                  setRaiseDraft({ key: draftKey, amount: parsed });
+                }
+              }}
+              onBlur={() => {
+                setInputDraft(null);
+                setRaiseDraft({ key: draftKey, amount: raiseAmount });
+              }}
+              className="w-20 h-7 bg-subtle border border-rim focus:border-accent rounded-lg px-2 font-mono text-xs text-ink text-right tabular-nums focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => handleButtonClick("all_in")}
+              className="h-7 px-2.5 rounded-lg bg-subtle hover:bg-elevated border border-rim hover:border-amber-400/50 text-amber-400 font-mono text-[11px] font-medium transition-colors"
+            >
+              All-In <span className="hidden sm:inline opacity-60">[A]</span>
+            </button>
+          </>
+        )}
+        {showCardsToggle}
+      </div>
     </div>
   );
 }
-

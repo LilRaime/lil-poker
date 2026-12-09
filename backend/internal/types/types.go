@@ -67,6 +67,8 @@ type GameStateResponse struct {
 	DealerIdx           int                `json:"dealer_idx"`
 	SmallBlind          int                `json:"small_blind"`
 	BigBlind            int                `json:"big_blind"`
+	LastRaiseSize       int                `json:"last_raise_size"`
+	MinRaise            int                `json:"min_raise"`
 	LastWinners         []WinnerStatus     `json:"last_winners,omitempty"`
 	ActionDeadline      int64              `json:"action_deadline"`
 	HandCount           int                `json:"hand_count"`

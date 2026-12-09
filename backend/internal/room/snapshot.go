@@ -39,6 +39,8 @@ type gameSnapshot struct {
 	DealerIdx           int
 	SmallBlind          int
 	BigBlind            int
+	LastRaiseSize       int
+	MinRaise            int
 	LastWinners         []types.WinnerStatus
 	ActionDeadline      int64
 	HandCount           int
@@ -139,6 +141,12 @@ func (sg *SafeGame) getSnapshot() gameSnapshot {
 		}
 	}
 
+	lastRaiseSize := g.LastRaiseSize
+	if lastRaiseSize <= 0 {
+		lastRaiseSize = g.BigBlind
+	}
+	minRaise := g.CurrentBet + lastRaiseSize
+
 	return gameSnapshot{
 		Players:             players,
 		Board:               boardCopy,
@@ -151,6 +159,8 @@ func (sg *SafeGame) getSnapshot() gameSnapshot {
 		DealerIdx:           g.DealerIdx,
 		SmallBlind:          g.SmallBlind,
 		BigBlind:            g.BigBlind,
+		LastRaiseSize:       lastRaiseSize,
+		MinRaise:            minRaise,
 		LastWinners:         winners,
 		ActionDeadline:      sg.actionDeadline.Load(),
 		HandCount:           g.HandCount,
@@ -237,6 +247,8 @@ func (snap gameSnapshot) toResponse(requestingPlayerID string, observerCount int
 		DealerIdx:           snap.DealerIdx,
 		SmallBlind:          snap.SmallBlind,
 		BigBlind:            snap.BigBlind,
+		LastRaiseSize:       snap.LastRaiseSize,
+		MinRaise:            snap.MinRaise,
 		LastWinners:         snap.LastWinners,
 		ActionDeadline:      snap.ActionDeadline,
 		HandCount:           snap.HandCount,

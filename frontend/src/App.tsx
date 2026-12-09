@@ -8,15 +8,23 @@ import Header from "./components/Header";
 import PokerTable from "./components/PokerTable";
 import SitOutBanner from "./components/SitOutBanner";
 import WaitingPanel from "./components/WaitingPanel";
+import ChatPanel from "./components/ChatPanel";
+import RoomBrowser from "./components/RoomBrowser";
+import DashboardModal from "./components/DashboardModal";
+import { IconAlert } from "./components/Icons";
 import { usePokerSocket } from "./hooks/usePokerSocket";
 import { useAuth } from "./hooks/useAuth";
 import { useGameActions } from "./hooks/useGameActions";
 import type { UseGameActionsReturn } from "./hooks/useGameActions";
 import { useRoom } from "./hooks/useRoom";
-import ChatPanel from "./components/ChatPanel";
-import RoomBrowser from "./components/RoomBrowser";
+import { useTheme } from "./hooks/useTheme";
 
 export default function App() {
+  const { feltTheme, setFeltTheme } = useTheme();
+  const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [lastSeenChatTime, setLastSeenChatTime] = useState(0);
+
   const {
     playerId,
     playerName,
@@ -129,11 +137,7 @@ export default function App() {
     }
   }, [autoRebuy, hero, handleRebuyAndSitIn]);
 
-
-  const isShowdown = !!(
-    gameState?.phase === "Waiting" &&
-    gameState?.last_winners?.length
-  );
+  const isShowdown = !!(gameState?.phase === "Waiting" && gameState?.last_winners?.length);
 
   const lastWinners = gameState?.last_winners;
   const winningCards = useMemo(() => {
@@ -141,33 +145,52 @@ export default function App() {
     return lastWinners.flatMap((w) => w.hand_cards ?? []);
   }, [isShowdown, lastWinners]);
 
+  const unreadChatCount = useMemo(() => {
+    if (chatOpen) return 0;
+    const msgs = gameState?.chat_messages ?? [];
+    return msgs.filter((m) => !m.system && m.time > lastSeenChatTime).length;
+  }, [chatOpen, gameState?.chat_messages, lastSeenChatTime]);
+
+  const handleToggleChat = () => {
+    const msgs = gameState?.chat_messages ?? [];
+    if (msgs.length > 0) {
+      setLastSeenChatTime(Math.max(...msgs.map((m) => m.time)));
+    }
+    setChatOpen((prev) => !prev);
+  };
+
   if (!playerId) {
     return <Auth onAuthSuccess={handleAuthSuccess} />;
   }
 
   if (!currentRoomId) {
     return (
-      <RoomBrowser
-        playerName={playerName}
-        playerChips={playerChips}
-        onJoinRoom={enterRoom}
-        onLogout={handleFullLeave}
-      />
+      <>
+        <RoomBrowser
+          playerName={playerName}
+          playerChips={playerChips}
+          onJoinRoom={enterRoom}
+          onLogout={handleFullLeave}
+          onOpenDashboard={() => setDashboardOpen(true)}
+        />
+        <DashboardModal open={dashboardOpen} onClose={() => setDashboardOpen(false)} />
+      </>
     );
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100 font-sans">
+    <div className="flex flex-col min-h-dvh rangeline-grid text-ink font-sans">
       {errorMessage && (
-        <div className="fixed top-4 inset-x-0 flex justify-center z-50 pointer-events-none">
-          <div className="pointer-events-auto bg-red-950/80 border border-red-500/30 text-red-200 px-6 py-3 rounded-full shadow-2xl backdrop-blur flex items-center space-x-3 animate-bounce">
-            <span className="text-red-500 font-bold">⚠️</span>
-            <span className="text-sm font-semibold flex items-center flex-wrap gap-y-1">
+        <div className="fixed top-16 inset-x-0 flex justify-center z-50 pointer-events-none px-4">
+          <div className="pointer-events-auto bg-surface border border-rose-500/40 text-ink px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2.5 animate-fade-in">
+            <IconAlert className="w-4 h-4 text-rose-400 flex-shrink-0" />
+            <span className="text-xs sm:text-sm font-medium flex items-center flex-wrap gap-y-1">
               {renderFormattedMessage(errorMessage)}
             </span>
             <button
+              type="button"
               onClick={() => setErrorMessage(null)}
-              className="ml-1 text-red-400 hover:text-red-200 font-bold text-lg leading-none transition-colors"
+              className="ml-1 text-ink-muted hover:text-ink font-mono text-sm leading-none transition-colors"
               aria-label="Dismiss error"
             >
               ×
@@ -177,9 +200,9 @@ export default function App() {
       )}
 
       {playerId && connectionState === "disconnected" && !errorMessage && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-800/90 border border-amber-500/40 text-amber-200 px-6 py-3 rounded-full shadow-2xl backdrop-blur flex items-center space-x-2">
-          <span className="animate-spin text-amber-400">⟳</span>
-          <span className="text-sm font-semibold">Reconnecting to server...</span>
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-surface border border-amber-500/40 text-amber-400 px-4 py-2 rounded-xl shadow-2xl flex items-center gap-2 font-mono text-xs">
+          <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+          <span>Reconnecting to server...</span>
         </div>
       )}
 
@@ -202,141 +225,150 @@ export default function App() {
           setGameState(null);
         }}
         onStandUp={handleStandUp}
+        feltTheme={feltTheme}
+        onSelectFeltTheme={setFeltTheme}
+        onOpenDashboard={() => setDashboardOpen(true)}
+        chatOpen={chatOpen}
+        onToggleChat={handleToggleChat}
+        unreadChatCount={unreadChatCount}
       />
 
-      <main className="flex-1 flex flex-col items-center justify-center p-4 max-w-7xl w-full mx-auto relative pb-20 sm:pb-4">
-        {!hero ? (
-          <Lobby
-            playerName={playerName}
-            playerChips={playerChips}
-            onJoin={handleJoin}
-            onReset={handleResetGame}
-            onLogout={handleLeave}
-            onRebuy={handleRebuy}
-            isTournament={gameState ? gameState.starting_chips > 0 : false}
-          />
+      <main className="flex-1 flex flex-col items-center justify-center p-3 sm:p-5 max-w-6xl w-full mx-auto relative pb-20 sm:pb-6">
+        {!gameState ? (
+          <div className="bg-surface border border-rim rounded-xl px-6 py-4 font-mono text-xs text-ink-muted">
+            Connecting to room #{currentRoomId}...
+          </div>
         ) : (
-          <div className="w-full grid grid-cols-1 lg:grid-cols-4 gap-6 items-start my-1 sm:my-1.5">
-            <div className="lg:col-span-3 flex flex-col items-center">
-              {hero.sitting_out && (
-                <SitOutBanner
-                  hero={hero}
-                  onSitIn={handleSitInDirect}
-                  onRebuyAndSitIn={handleRebuyAndSitIn}
-                />
-              )}
+          <div className="w-full flex flex-col items-center">
+            {hero && hero.sitting_out && (
+              <SitOutBanner
+                hero={hero}
+                onSitIn={handleSitInDirect}
+                onRebuyAndSitIn={handleRebuyAndSitIn}
+              />
+            )}
 
-              {gameState?.phase === "Waiting" && (
-                <WaitingPanel
-                  gameState={gameState}
-                  isCreator={!!playerId && playerId === currentRoomCreatorId}
-                  onStart={handleStartGame}
-                  onReset={handleResetGame}
-                  onSetBlinds={handleSetBlinds}
-                  onAddBot={handleAddBot}
-                />
-              )}
+            {hero && gameState.phase === "Waiting" && (
+              <WaitingPanel
+                gameState={gameState}
+                isCreator={!!playerId && playerId === currentRoomCreatorId}
+                onStart={handleStartGame}
+                onReset={handleResetGame}
+                onSetBlinds={handleSetBlinds}
+                onAddBot={handleAddBot}
+              />
+            )}
 
-              {gameState && (
-                <PokerTable
+            <PokerTable
+              gameState={gameState}
+              playerId={playerId}
+              onJoin={handleJoin}
+              winningCards={winningCards}
+              isShowdown={isShowdown}
+              isCreator={!!playerId && playerId === currentRoomCreatorId}
+              onKick={handleStandUp}
+            />
+
+            {!hero ? (
+              <Lobby
+                playerName={playerName}
+                playerChips={playerChips}
+                onJoin={handleJoin}
+                onReset={handleResetGame}
+                onLogout={handleLeave}
+                onRebuy={handleRebuy}
+                isTournament={gameState.starting_chips > 0}
+              />
+            ) : (
+              gameState.phase !== "Waiting" && (
+                <ActionPanel
                   gameState={gameState}
                   playerId={playerId}
-                  onJoin={handleJoin}
-                  winningCards={winningCards}
-                  isShowdown={isShowdown}
-                  isCreator={!!playerId && playerId === currentRoomCreatorId}
-                  onKick={handleStandUp}
+                  onAction={handleAction}
+                  showCards={hero.exposed_cards}
+                  onShowCardsToggle={handleShowCardsToggle}
                 />
-              )}
+              )
+            )}
 
-              {gameState?.phase !== "Waiting" && gameState && (
-                <div className="w-full max-w-2xl mt-8 sm:mt-8 glass-panel-heavy p-4 rounded-2xl border border-white/10 shadow-2xl flex flex-col space-y-4">
-                  <ActionPanel
-                    gameState={gameState}
-                    playerId={playerId}
-                    onAction={handleAction}
-                  />
-                  {hero && !hero.sitting_out && (
-                    <div className="flex items-center justify-between border-t border-white/5 pt-3">
-                      <span className="text-xs text-slate-400 font-semibold">Expose cards to the table?</span>
-                      <label className="flex items-center space-x-1.5 text-xs font-semibold text-slate-300 cursor-pointer select-none bg-slate-800 border border-white/5 px-3 py-1.5 rounded-lg hover:bg-slate-700 transition-colors">
-                        <input
-                          type="checkbox"
-                          checked={hero.exposed_cards}
-                          onChange={(e) => handleShowCardsToggle(e.target.checked)}
-                          className="accent-purple-500 rounded"
-                        />
-                        <span>Show Cards</span>
-                      </label>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {isShowdown && (
-                <WinnersOverlay
-                  lastWinners={gameState!.last_winners!}
-                  onStartGame={handleStartGame}
-                  onResetGame={handleResetGame}
-                  isCreator={!!playerId && playerId === currentRoomCreatorId}
-                />
-              )}
-            </div>
-
-            <div className="lg:col-span-1 w-full lg:sticky lg:top-24">
-              <ChatPanel
-                chatMessages={gameState?.chat_messages || []}
-                playerId={playerId}
-                onSendMessage={sendMessage}
-                handHistory={gameState?.hand_history || []}
-                observers={gameState?.observers || []}
+            {hero && isShowdown && (
+              <WinnersOverlay
+                lastWinners={gameState.last_winners!}
+                onStartGame={handleStartGame}
+                onResetGame={handleResetGame}
+                isCreator={!!playerId && playerId === currentRoomCreatorId}
               />
-            </div>
+            )}
           </div>
         )}
       </main>
+
+      {chatOpen && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/40 z-30 lg:bg-transparent"
+            onClick={handleToggleChat}
+          />
+          <aside className="fixed top-14 bottom-0 right-0 z-40 w-80 sm:w-96 shadow-2xl animate-fade-in">
+            <ChatPanel
+              chatMessages={gameState?.chat_messages || []}
+              playerId={playerId}
+              onSendMessage={sendMessage}
+              handHistory={gameState?.hand_history || []}
+              observers={gameState?.observers || []}
+              onClose={handleToggleChat}
+            />
+          </aside>
+        </>
+      )}
+
       {hero && (
-        <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel-heavy border-t border-white/10 px-3 py-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 text-xs font-black text-amber-400 bg-slate-800/60 border border-white/5 px-2.5 py-1.5 rounded-lg whitespace-nowrap">
-            <span className="font-mono">{hero.chips.toLocaleString()}</span>
-            <span>🪙</span>
+        <div className="sm:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-rim px-3 py-2 flex items-center justify-between gap-2">
+          <div className="font-mono text-xs font-semibold text-accent bg-subtle border border-rim px-2.5 py-1.5 rounded-lg whitespace-nowrap tabular-nums">
+            {hero.chips.toLocaleString()}
           </div>
-          <label className="flex items-center space-x-1.5 text-xs font-semibold text-slate-300 cursor-pointer select-none bg-slate-800 border border-white/5 px-2.5 py-1.5 rounded-lg">
+          <label className="flex items-center space-x-1.5 text-xs font-medium text-ink-muted cursor-pointer select-none bg-subtle border border-rim px-2.5 py-1.5 rounded-lg">
             <input
               type="checkbox"
               checked={autoRebuy}
               onChange={(e) => setAutoRebuy(e.target.checked)}
-              className="accent-purple-500 rounded"
+              className="accent-[#19E28C] rounded"
             />
             <span>Auto</span>
           </label>
           <button
+            type="button"
             onClick={handleSitToggle}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${hero.sitting_out
-              ? "bg-amber-600/20 text-amber-300 border-amber-500/20"
-              : "bg-slate-800 text-slate-300 border-white/5"
-              }`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+              hero.sitting_out
+                ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
+                : "bg-subtle text-ink border-rim"
+            }`}
           >
             {hero.sitting_out ? "Sit In" : "Sit Out"}
           </button>
           <button
+            type="button"
             onClick={() => handleStandUp().catch(console.error)}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border bg-red-950/20 text-red-400 border-red-500/10 transition-all"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium border bg-subtle text-ink-muted border-rim"
           >
-            Stand Up
+            Stand
           </button>
           <button
+            type="button"
             onClick={() => {
               handleStandUp().catch(console.error);
               leaveRoom();
               setGameState(null);
             }}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-900/30 text-red-300 border border-red-500/20 transition-all"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/25"
           >
             Leave
           </button>
         </div>
       )}
+
+      <DashboardModal open={dashboardOpen} onClose={() => setDashboardOpen(false)} />
     </div>
   );
 }
@@ -355,12 +387,12 @@ function CopyableCode({ code }: { code: string }) {
   return (
     <code
       onClick={handleCopy}
-      className="cursor-pointer bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-white/10 rounded px-1.5 py-0.5 mx-1 font-mono text-xs transition-all relative group inline-flex items-center gap-1 select-all"
+      className="cursor-pointer bg-subtle hover:bg-elevated text-accent border border-rim-strong rounded px-1.5 py-0.5 mx-1 font-mono text-xs transition-colors inline-flex items-center gap-1 select-all"
       title="Click to copy"
     >
       {code}
-      <span className="text-[10px] text-slate-500 group-hover:text-slate-400 font-normal">
-        {copied ? "📋 Copied!" : "🗐"}
+      <span className="text-[10px] text-ink-dim font-normal">
+        {copied ? "Copied" : "Copy"}
       </span>
     </code>
   );

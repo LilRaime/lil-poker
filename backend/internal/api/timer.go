@@ -92,8 +92,19 @@ func (s *Server) HandleTurnTimeout(r *room.Room, playerID string) {
 	if autoSitOut {
 		slog.Warn("Player auto sit-out due to timeouts", "room_id", r.ID, "player", activePlayer.Name, "timeouts", activePlayer.TimeoutCount)
 		_ = g.SitOut(playerID)
+		r.Sg.UpdateHandEvaluations()
+		r.Sg.CheckRecordHandHistoryLocked()
+		if g.Phase == game.PhaseWaiting && chipUpdates == nil {
+			chipUpdates = make(map[string]int, len(g.Players))
+			for _, p := range g.Players {
+				chipUpdates[p.ID] = p.Chips
+			}
+		}
 	}
+	completedHand := g.ConsumeCompletedHand()
 	r.Sg.Unlock()
+
+	s.persistCompletedHand(r, completedHand)
 
 	if r.StartingChips == 0 {
 		s.flushChipsAsync(chipUpdates)

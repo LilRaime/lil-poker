@@ -62,6 +62,7 @@ func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 				r.Sg.Lock()
 				g := r.Sg.GetGame()
 				var pName string
+				var completedHand *game.CompletedHand
 				isPlayerActive := false
 				for _, p := range g.Players {
 					if p.ID == pID {
@@ -72,11 +73,15 @@ func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 							}
 							_ = g.SitOut(pID)
 							r.Sg.UpdateHandEvaluations()
+							r.Sg.CheckRecordHandHistoryLocked()
+							completedHand = g.ConsumeCompletedHand()
 						}
 						break
 					}
 				}
 				r.Sg.Unlock()
+
+				s.persistCompletedHand(r, completedHand)
 
 				if pName != "" {
 					slog.Info("Player disconnected, forced sit-out", "room_id", r.ID, "player", pName)

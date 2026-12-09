@@ -200,6 +200,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 
 		var startMsg string
 		var chipUpdates map[string]int
+		var completedHand *game.CompletedHand
 		r2.Sg.Lock()
 		g := r2.Sg.GetGame()
 		err := g.Start()
@@ -207,6 +208,8 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 			r2.Sg.UpdateHandEvaluations()
 			startMsg = fmt.Sprintf("Hand #%d started. Blinds are %d/%d.", g.HandCount, g.SmallBlind, g.BigBlind)
 			if g.Phase == game.PhaseWaiting {
+				r2.Sg.CheckRecordHandHistoryLocked()
+				completedHand = g.ConsumeCompletedHand()
 				chipUpdates = make(map[string]int, len(g.Players))
 				for _, p := range g.Players {
 					chipUpdates[p.ID] = p.Chips
@@ -214,6 +217,8 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		r2.Sg.Unlock()
+
+		s.persistCompletedHand(r2, completedHand)
 
 		var status types.GameStateResponse
 		if err == nil {
@@ -279,6 +284,7 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request) {
 	var actMsg string
 	var showdownWinners []types.WinnerStatus
 	var chipUpdates map[string]int
+	var completedHand *game.CompletedHand
 	r2.Sg.Lock()
 	var playerName string
 	var toCall int
@@ -295,6 +301,7 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		r2.Sg.UpdateHandEvaluations()
 		r2.Sg.CheckRecordHandHistoryLocked()
+		completedHand = g.ConsumeCompletedHand()
 
 		switch action {
 		case game.ActionFold:
@@ -330,6 +337,8 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	r2.Sg.Unlock()
+
+	s.persistCompletedHand(r2, completedHand)
 
 	var status types.GameStateResponse
 	if err == nil {
@@ -448,6 +457,7 @@ func (s *Server) handleSit(w http.ResponseWriter, r *http.Request) {
 
 	r2.Sg.Lock()
 	var sitErr error
+	var completedHand *game.CompletedHand
 	g := r2.Sg.GetGame()
 	switch req.Action {
 	case "in":
@@ -467,7 +477,11 @@ func (s *Server) handleSit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	r2.Sg.UpdateHandEvaluations()
+	r2.Sg.CheckRecordHandHistoryLocked()
+	completedHand = g.ConsumeCompletedHand()
 	r2.Sg.Unlock()
+
+	s.persistCompletedHand(r2, completedHand)
 
 	var msg string
 	if req.Action == "in" {
@@ -541,6 +555,7 @@ func (s *Server) handleStand(w http.ResponseWriter, r *http.Request) {
 	standErr := g.RemovePlayer(targetUUID)
 	r2.Sg.UpdateHandEvaluations()
 	r2.Sg.CheckRecordHandHistoryLocked()
+	completedHand := g.ConsumeCompletedHand()
 	r2.Sg.Unlock()
 
 	if standErr != nil {
@@ -548,7 +563,10 @@ func (s *Server) handleStand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.persistCompletedHand(r2, completedHand)
+
 	r2.Wsm.DisconnectPlayer(targetUUID)
+	s.stopBotByNameAsync(r2.ID, targetName)
 
 	if r2.StartingChips == 0 {
 		if errDb := s.updateUserChips(targetUUID, finalChips); errDb != nil {

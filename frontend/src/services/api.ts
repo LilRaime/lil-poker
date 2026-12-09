@@ -1,4 +1,4 @@
-import { RoomInfo } from "../types";
+import { DashboardHandsResponse, DashboardResponse, RoomInfo } from "../types";
 
 async function fetchJson<T = any>(url: string, method: string = "GET", body?: any): Promise<T> {
   const options: RequestInit = {
@@ -134,5 +134,33 @@ export const pokerApi = {
 
   async showCards(show: boolean, roomId: string): Promise<MessageResponse> {
     return fetchJson<MessageResponse>(roomUrl("/api/game/show-cards", roomId), "POST", { show });
+  },
+
+  async getDashboard(
+    mode: string = "all",
+    period: string = "all",
+    historyLimit: number = 50
+  ): Promise<DashboardResponse> {
+    const params = new URLSearchParams({
+      mode,
+      period,
+      history_limit: String(historyLimit),
+    });
+    return fetchJson<DashboardResponse>(`/api/dashboard?${params.toString()}`);
+  },
+
+  async getDashboardHands(
+    mode: string = "all",
+    period: string = "all",
+    limit: number = 20,
+    offset: number = 0
+  ): Promise<DashboardHandsResponse> {
+    const params = new URLSearchParams({
+      mode,
+      period,
+      limit: String(limit),
+      offset: String(offset),
+    });
+    return fetchJson<DashboardHandsResponse>(`/api/dashboard/hands?${params.toString()}`);
   },
 };

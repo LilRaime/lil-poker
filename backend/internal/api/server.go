@@ -34,6 +34,7 @@ type Server struct {
 	turnTimeout    time.Duration
 	allowedOrigins []string
 	serverID       string
+	bots           *botTracker
 }
 
 func NewServer(db *sql.DB, cfg config.Config) *Server {
@@ -89,8 +90,10 @@ func NewServer(db *sql.DB, cfg config.Config) *Server {
 		turnTimeout:    turnTimeout,
 		allowedOrigins: cfg.AllowedOrigins,
 		serverID:       serverID,
+		bots:           newBotTracker("/var/run/docker.sock"),
 	}
 
+	s.rm.SetOnRoomClose(s.stopBotsForRoom)
 	s.startCacheJanitor(1 * time.Minute)
 	go s.startHeartbeat()
 	return s
@@ -122,6 +125,7 @@ func (s *Server) Close() {
 		}
 	}
 
+	s.stopAllBots()
 	s.rm.Close()
 	s.authLimiter.Close()
 	s.actionLimiter.Close()

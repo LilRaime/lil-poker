@@ -107,6 +107,7 @@ func setupTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("Failed to init schema on test db: %v", err)
 	}
 
+	_, _ = dbTest.Exec("DELETE FROM hand_records")
 	_, _ = dbTest.Exec("DELETE FROM users")
 	return dbTest
 }

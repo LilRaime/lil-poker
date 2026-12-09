@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GameStateResponse, PlayerStatus } from "../types";
 import { ConnectionState } from "../hooks/usePokerSocket";
+import { FeltTheme } from "../hooks/useTheme";
+import {
+  IconArrowLeft,
+  IconChart,
+  IconCheck,
+  IconCopy,
+  IconEye,
+  IconLogOut,
+  IconMessage,
+  IconSliders,
+} from "./Icons";
 
 interface HeaderProps {
   gameState: GameStateResponse | null;
@@ -15,7 +26,20 @@ interface HeaderProps {
   currentRoomId: string | null;
   onLeaveRoom: () => void;
   onStandUp: () => void;
+  feltTheme: FeltTheme;
+  onSelectFeltTheme: (theme: FeltTheme) => void;
+  onOpenDashboard: () => void;
+  chatOpen: boolean;
+  onToggleChat: () => void;
+  unreadChatCount: number;
 }
+
+const FELT_OPTIONS: Array<{ id: FeltTheme; label: string; dotClass: string }> = [
+  { id: "charcoal", label: "Charcoal", dotClass: "bg-[#2B323A]" },
+  { id: "emerald", label: "Emerald", dotClass: "bg-emerald-500" },
+  { id: "sapphire", label: "Sapphire", dotClass: "bg-sky-500" },
+  { id: "burgundy", label: "Burgundy", dotClass: "bg-rose-500" },
+];
 
 export default function Header({
   gameState,
@@ -30,52 +54,32 @@ export default function Header({
   currentRoomId,
   onLeaveRoom,
   onStandUp,
+  feltTheme,
+  onSelectFeltTheme,
+  onOpenDashboard,
+  chatOpen,
+  onToggleChat,
+  unreadChatCount,
 }: HeaderProps) {
-  const [isLight, setIsLight] = useState(() => localStorage.getItem("theme") === "light");
-  const [feltTheme, setFeltTheme] = useState<"emerald" | "sapphire" | "burgundy" | "charcoal">(() => {
-    return (localStorage.getItem("felt_theme") as "emerald" | "sapphire" | "burgundy" | "charcoal") || "emerald";
-  });
   const [timeUntilRaise, setTimeUntilRaise] = useState<string | null>(null);
+  const [turnSecsLeft, setTurnSecsLeft] = useState<number>(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [copiedRoom, setCopiedRoom] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (isLight) {
-      document.body.classList.add("light-theme");
-    } else {
-      document.body.classList.remove("light-theme");
-    }
-  }, [isLight]);
-
-  useEffect(() => {
-    document.body.classList.remove("felt-emerald", "felt-sapphire", "felt-burgundy", "felt-charcoal");
-    document.body.classList.add(`felt-${feltTheme}`);
-    localStorage.setItem("felt_theme", feltTheme);
-  }, [feltTheme]);
-
-  const toggleTheme = () => {
-    setIsLight((prev) => {
-      const next = !prev;
-      localStorage.setItem("theme", next ? "light" : "dark");
-      return next;
-    });
-  };
-
-  const cycleFeltTheme = () => {
-    setFeltTheme((prev) => {
-      switch (prev) {
-        case "emerald":
-          return "sapphire";
-        case "sapphire":
-          return "burgundy";
-        case "burgundy":
-          return "charcoal";
-        default:
-          return "emerald";
+    function handleClickOutside(event: MouseEvent) {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) {
+        setSettingsOpen(false);
       }
-    });
-  };
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   const blindsRaiseDeadline = gameState?.blinds_raise_deadline;
   const phase = gameState?.phase;
+  const actionDeadline = gameState?.action_deadline;
 
   useEffect(() => {
     if (!blindsRaiseDeadline || phase === "Waiting") {
@@ -96,173 +100,289 @@ export default function Header({
       );
     };
 
-    updateTimer();
+    const initId = setTimeout(updateTimer, 0);
     const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initId);
+      clearInterval(interval);
+    };
   }, [blindsRaiseDeadline, phase]);
 
-  const displayTimeUntilRaise = (!blindsRaiseDeadline || phase === "Waiting") ? null : timeUntilRaise;
+  useEffect(() => {
+    if (!actionDeadline || phase === "Waiting") {
+      return;
+    }
+
+    const updateTurnTimer = () => {
+      const remaining = Math.max(0, Math.ceil((actionDeadline - Date.now()) / 1000));
+      setTurnSecsLeft(remaining);
+    };
+
+    const initId = setTimeout(updateTurnTimer, 0);
+    const interval = setInterval(updateTurnTimer, 250);
+    return () => {
+      clearTimeout(initId);
+      clearInterval(interval);
+    };
+  }, [actionDeadline, phase]);
+
+  const displayTimeUntilRaise = !blindsRaiseDeadline || phase === "Waiting" ? null : timeUntilRaise;
+
+  const activePlayer = gameState?.players.find((p) =>
+    gameState.active_player_id
+      ? p.id === gameState.active_player_id
+      : gameState.players[gameState.active_idx]?.id === p.id
+  );
+  const isHeroTurn = Boolean(
+    hero && gameState && gameState.phase !== "Waiting" && activePlayer?.id === hero.id
+  );
+  const formattedTurnTimer = `00:${Math.max(0, turnSecsLeft).toString().padStart(2, "0")}`;
+
+  const handleCopyRoom = () => {
+    if (!currentRoomId) return;
+    navigator.clipboard.writeText(currentRoomId).then(() => {
+      setCopiedRoom(true);
+      setTimeout(() => setCopiedRoom(false), 1500);
+    });
+  };
 
   return (
-    <header className="glass-panel-heavy border-b border-white/5 py-1.5 px-3 sm:py-2.5 sm:px-6 flex justify-between items-center z-10 sticky top-0">
-      <div className="hidden sm:flex items-center space-x-1.5 sm:space-x-3">
-        <span className="text-xl sm:text-2xl text-purple-400">♠</span>
-        <div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <h1 className="text-sm sm:text-lg font-extrabold tracking-wider bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-indigo-400">
-              LIL-POKER
-            </h1>
-            <span
-              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full inline-block ${connectionState === "connected"
-                ? "bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse"
+    <header className="border-b border-rim/70 bg-canvas/90 backdrop-blur-sm px-3 sm:px-6 h-14 flex justify-between items-center z-30 sticky top-0">
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        {currentRoomId && (
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            className="w-8 h-8 rounded-lg bg-surface hover:bg-elevated border border-rim flex items-center justify-center text-ink-muted hover:text-ink transition-colors flex-shrink-0"
+            title="Back to Lobby"
+          >
+            <IconArrowLeft className="w-4 h-4" />
+          </button>
+        )}
+
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full flex-shrink-0 ${
+              connectionState === "connected"
+                ? "bg-accent"
                 : connectionState === "connecting"
-                  ? "bg-amber-500 shadow-[0_0_8px_#f59e0b] animate-pulse"
-                  : "bg-red-500 shadow-[0_0_8px_#ef4444]"
-                }`}
-              title={`WebSocket: ${connectionState}`}
-            />
-          </div>
-          <p className="hidden sm:block text-xxs text-slate-400 uppercase tracking-widest leading-none">
-            Real-time Engine
-          </p>
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-rose-500"
+            }`}
+            title={`Connection: ${connectionState}`}
+          />
+
+          {currentRoomId && (
+            <button
+              type="button"
+              onClick={handleCopyRoom}
+              className="flex items-center gap-1.5 font-mono text-xs sm:text-[13px] text-ink hover:text-accent transition-colors truncate"
+              title="Copy room code"
+            >
+              <span>#{currentRoomId}</span>
+              {copiedRoom ? (
+                <IconCheck className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+              ) : (
+                <IconCopy className="w-3 h-3 text-ink-dim flex-shrink-0" />
+              )}
+            </button>
+          )}
+
+          {gameState && (
+            <div className="hidden md:flex items-center gap-2 font-mono text-xs text-ink-muted">
+              <span className="text-rim-strong">·</span>
+              <span className="text-ink tabular-nums">
+                NL Hold&apos;em {gameState.small_blind}/{gameState.big_blind}
+              </span>
+              {displayTimeUntilRaise && gameState.next_small_blind !== undefined && (
+                <span className="text-[11px] text-ink-dim tabular-nums">
+                  ({displayTimeUntilRaise} →{" "}
+                  {gameState.next_small_blind === gameState.small_blind
+                    ? "cap"
+                    : `${gameState.next_small_blind}/${gameState.next_big_blind}`}
+                  )
+                </span>
+              )}
+              <span className="text-rim-strong">·</span>
+              <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-rim bg-surface text-ink-muted">
+                {gameState.starting_chips > 0 ? "Tournament" : "Cash"}
+              </span>
+              {gameState.observer_count > 0 && (
+                <span className="flex items-center gap-1 text-[11px] text-ink-dim tabular-nums">
+                  <IconEye className="w-3.5 h-3.5" />
+                  {gameState.observer_count}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {currentRoomId && (
-        <div className="flex items-center space-x-3.5 sm:space-x-6">
-          {gameState && (
-            <>
-              <div className="text-center select-none">
-                <div className="text-xxs uppercase tracking-widest text-slate-500 font-bold leading-none mb-1">Phase</div>
-                <div className="font-bold text-indigo-300 leading-tight text-xs sm:text-sm whitespace-nowrap">{gameState.phase}</div>
-                {gameState.observer_count !== undefined && gameState.observer_count > 0 && (
-                  <div className="hidden sm:block text-[9px] text-slate-500 font-bold leading-none mt-1">
-                    👁️ {gameState.observer_count} observing
-                  </div>
-                )}
-              </div>
-              <div className="hidden sm:block h-8 w-px bg-white/10" />
-              <div className="text-center select-none">
-                <div className="text-xxs uppercase tracking-widest text-slate-500 font-bold leading-none mb-1">Mode</div>
-                {gameState.starting_chips > 0 ? (
-                  <div className="text-xs sm:text-sm font-black text-purple-300 leading-tight whitespace-nowrap">🏆 Tournament</div>
-                ) : (
-                  <div className="text-xs sm:text-sm font-black text-emerald-300 leading-tight whitespace-nowrap">💰 Persistent</div>
-                )}
-              </div>
-              <div className="hidden sm:block h-8 w-px bg-white/10" />
-              <div className="text-center select-none">
-                <div className="flex items-center gap-2 justify-center">
-                  <div className="text-center">
-                    <div className="text-xxs uppercase tracking-widest text-slate-500 font-bold leading-none mb-1">Blind</div>
-                    <div className="font-black text-slate-200 text-xs sm:text-sm leading-none whitespace-nowrap">{gameState.small_blind}/{gameState.big_blind}</div>
-                  </div>
-                  {gameState.phase !== "Waiting" && gameState.blinds_raise_deadline > 0 && gameState.next_small_blind !== undefined && (
-                    <div className="text-center">
-                      <div className="text-xxs text-slate-500 font-bold leading-none mb-1 whitespace-nowrap">{displayTimeUntilRaise ?? ""}</div>
-                      <div className="font-black text-slate-400 text-xs sm:text-sm leading-none whitespace-nowrap">
-                        {gameState.next_small_blind === gameState.small_blind ? (
-                          <span className="text-amber-500/75">cap</span>
-                        ) : (
-                          <span>{gameState.next_small_blind}/{gameState.next_big_blind}</span>
-                        )}
-                      </div>
+      {isAuthenticated && (
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+          {gameState && gameState.phase !== "Waiting" && activePlayer && (
+            <div
+              className={`hidden sm:flex items-center gap-2 font-mono text-xs sm:text-[13px] tabular-nums mr-1 ${
+                isHeroTurn ? "text-accent font-medium" : "text-ink-muted"
+              }`}
+            >
+              <span>{isHeroTurn ? "Your turn" : `${activePlayer.name}'s turn`}</span>
+              {actionDeadline > 0 && (
+                <>
+                  <span className="opacity-50">·</span>
+                  <span>{formattedTurnTimer}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenDashboard}
+            className="h-8 px-2.5 rounded-lg bg-surface hover:bg-elevated border border-rim text-ink-muted hover:text-ink text-xs font-medium flex items-center gap-1.5 transition-colors"
+            title="Player Analytics"
+          >
+            <IconChart className="w-3.5 h-3.5 text-accent" />
+            <span className="hidden sm:inline">Stats</span>
+          </button>
+
+          {currentRoomId && (
+            <button
+              type="button"
+              onClick={onToggleChat}
+              className={`relative h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                chatOpen
+                  ? "bg-accent/15 border-accent/40 text-accent"
+                  : "bg-surface hover:bg-elevated border-rim text-ink-muted hover:text-ink"
+              }`}
+              title="Toggle Activity Drawer"
+            >
+              <IconMessage className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Activity</span>
+              {unreadChatCount > 0 && !chatOpen && (
+                <span className="px-1.5 py-0.5 rounded-full bg-accent text-accent-ink font-mono text-[10px] font-semibold leading-tight tabular-nums">
+                  {unreadChatCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          <div className="relative" ref={settingsRef}>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((prev) => !prev)}
+              className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                settingsOpen
+                  ? "bg-elevated border-rim-strong text-ink"
+                  : "bg-surface hover:bg-elevated border-rim text-ink-muted hover:text-ink"
+              }`}
+              title="Table Settings & Account"
+            >
+              <IconSliders className="w-4 h-4" />
+            </button>
+
+            {settingsOpen && (
+              <div className="absolute right-0 mt-2 w-64 bg-surface border border-rim-strong rounded-xl shadow-2xl p-3 space-y-3 z-50 animate-fade-in">
+                <div className="flex items-center justify-between border-b border-rim pb-2.5">
+                  <div className="text-xs font-semibold text-ink truncate">{playerName}</div>
+                  {hero && (
+                    <div className="font-mono text-[11px] text-accent tabular-nums flex-shrink-0">
+                      {hero.chips.toLocaleString()} chips
                     </div>
                   )}
                 </div>
-              </div>
-              <div className="hidden sm:block h-8 w-px bg-white/10" />
-            </>
-          )}
 
-          <div className="text-center select-none">
-            <div className="text-xxs uppercase tracking-widest text-slate-500 font-bold leading-none mb-1">Room</div>
-            <div className="font-mono font-black text-slate-200 text-xs sm:text-sm tracking-widest leading-none">{currentRoomId}</div>
-          </div>
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-wider text-ink-dim mb-1.5">
+                    Table Felt
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {FELT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSelectFeltTheme(opt.id)}
+                        className={`py-1.5 rounded-lg border flex flex-col items-center gap-1 text-[10px] transition-colors ${
+                          feltTheme === opt.id
+                            ? "border-accent bg-accent/10 text-ink"
+                            : "border-rim bg-subtle text-ink-muted hover:border-rim-strong"
+                        }`}
+                      >
+                        <span className={`w-3 h-3 rounded-full border border-white/20 ${opt.dotClass}`} />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-          <div className="hidden sm:block h-8 w-px bg-white/10" />
+                {hero && (
+                  <div className="space-y-1.5 border-t border-rim pt-2.5">
+                    <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-subtle border border-rim cursor-pointer hover:border-rim-strong transition-colors">
+                      <span className="text-xs text-ink">Auto-Rebuy</span>
+                      <input
+                        type="checkbox"
+                        checked={autoRebuy}
+                        onChange={(e) => setAutoRebuy(e.target.checked)}
+                        className="accent-[#19E28C] rounded"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSitToggle();
+                          setSettingsOpen(false);
+                        }}
+                        className={`py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
+                          hero.sitting_out
+                            ? "bg-amber-500/15 text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                            : "bg-subtle text-ink border-rim hover:border-rim-strong"
+                        }`}
+                      >
+                        {hero.sitting_out ? "Sit In" : "Sit Out"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onStandUp();
+                          setSettingsOpen(false);
+                        }}
+                        className="py-1.5 px-2.5 rounded-lg text-xs font-medium border border-rim bg-subtle text-ink-muted hover:text-rose-400 hover:border-rose-500/30 transition-colors"
+                      >
+                        Stand Up
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-          <div className="hidden sm:block text-center select-none">
-            <div className="text-xxs uppercase tracking-widest text-slate-500 font-bold leading-none mb-1">Exit</div>
-            <button
-              onClick={onLeaveRoom}
-              className="text-red-400 hover:text-red-300 hover:underline text-xs sm:text-sm font-black leading-none"
-            >
-              Leave
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isAuthenticated && (
-        <div className="flex items-center gap-1.5 sm:gap-4">
-          <button
-            onClick={toggleTheme}
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center bg-slate-800 border border-white/5 hover:bg-slate-700 transition-colors text-slate-300 text-xs sm:text-sm shadow-md"
-            title="Toggle Light/Dark Mode"
-          >
-            {isLight ? "🌙" : "☀️"}
-          </button>
-          <button
-            onClick={cycleFeltTheme}
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center bg-slate-800 border border-white/5 hover:bg-slate-700 transition-colors shadow-md"
-            title={`Felt Theme: ${feltTheme.charAt(0).toUpperCase() + feltTheme.slice(1)} (Click to switch)`}
-          >
-            <span
-              className={`w-3 h-3 rounded-full inline-block border border-white/20 transition-all ${
-                feltTheme === "emerald"
-                  ? "bg-emerald-500 shadow-[0_0_8px_#10b981]"
-                  : feltTheme === "sapphire"
-                    ? "bg-blue-500 shadow-[0_0_8px_#3b82f6]"
-                    : feltTheme === "burgundy"
-                      ? "bg-rose-500 shadow-[0_0_8px_#f43f5e]"
-                      : "bg-slate-400 shadow-[0_0_8px_#94a3b8]"
-              }`}
-            />
-          </button>
-          <div className="text-right">
-            <div className="text-[10px] sm:text-xs font-bold text-slate-200 leading-none">{playerName}</div>
-            {hero && (
-              <div className="text-[10px] sm:text-xs text-amber-300 font-mono font-black mt-1 flex items-center justify-end gap-1">
-                <span>🪙</span>
-                <span>{hero.chips.toLocaleString()}</span>
+                <div className="flex gap-1.5 border-t border-rim pt-2.5">
+                  {currentRoomId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onLeaveRoom();
+                        setSettingsOpen(false);
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium bg-subtle hover:bg-elevated border border-rim text-ink-muted hover:text-ink transition-colors"
+                    >
+                      Leave Room
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onLeave();
+                      setSettingsOpen(false);
+                    }}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <IconLogOut className="w-3.5 h-3.5" />
+                    <span>Logout</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
-          {hero && (
-            <div className="hidden sm:flex items-center gap-1 sm:gap-3">
-              <label className="flex items-center space-x-1 sm:space-x-2 text-[10px] sm:text-xs font-semibold text-slate-300 cursor-pointer select-none bg-slate-800 border border-white/5 hover:bg-slate-700 px-1.5 py-1 sm:px-3 sm:py-1.5 rounded-lg transition-colors">
-                <input
-                  type="checkbox"
-                  checked={autoRebuy}
-                  onChange={(e) => setAutoRebuy(e.target.checked)}
-                  className="accent-purple-500 rounded"
-                />
-                <span>Auto<span className="hidden sm:inline">-Rebuy</span></span>
-              </label>
-              <button
-                onClick={onSitToggle}
-                className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold border transition-all ${hero.sitting_out
-                  ? "bg-amber-600/20 text-amber-300 border-amber-500/20 hover:bg-amber-600/30"
-                  : "bg-slate-800 text-slate-300 border-white/5 hover:bg-slate-700"
-                  }`}
-              >
-                {hero.sitting_out ? "Sit In" : "Sit Out"}
-              </button>
-              <button
-                onClick={onStandUp}
-                className="px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold border bg-red-950/20 hover:bg-red-950/40 text-red-400 border-red-500/10 hover:border-red-500/20 transition-all cursor-pointer"
-              >
-                Stand Up
-              </button>
-            </div>
-          )}
-          <button
-            onClick={onLeave}
-            className="hidden sm:block px-2 py-1 sm:px-3.5 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold text-red-400 hover:text-red-300 bg-red-950/20 hover:bg-red-950/40 border border-red-500/10 transition-colors"
-          >
-            Logout
-          </button>
         </div>
       )}
     </header>

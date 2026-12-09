@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -13,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"lil-poker/internal/store"
@@ -20,6 +24,272 @@ import (
 
 type AddBotRequest struct {
 	Type string `json:"type"`
+}
+
+type managedBot struct {
+	Name        string
+	RoomID      string
+	ContainerID string
+	Cmd         *exec.Cmd
+}
+
+type botTracker struct {
+	mu         sync.Mutex
+	bots       []*managedBot
+	stopDocker func(ctx context.Context, containerID string) error
+	stopLocal  func(cmd *exec.Cmd) error
+}
+
+func newBotTracker(socketPath string) *botTracker {
+	return &botTracker{
+		stopDocker: func(ctx context.Context, containerID string) error {
+			return stopDockerContainer(ctx, socketPath, containerID)
+		},
+		stopLocal: stopLocalProcess,
+	}
+}
+
+func (bt *botTracker) Register(b *managedBot) {
+	if bt == nil || b == nil {
+		return
+	}
+	bt.mu.Lock()
+	bt.bots = append(bt.bots, b)
+	bt.mu.Unlock()
+}
+
+func (bt *botTracker) UnregisterCmd(cmd *exec.Cmd) {
+	if bt == nil || cmd == nil {
+		return
+	}
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	kept := bt.bots[:0]
+	for _, b := range bt.bots {
+		if b.Cmd != cmd {
+			kept = append(kept, b)
+		}
+	}
+	bt.bots = kept
+}
+
+func matchesBotName(botName, playerName string) bool {
+	if botName == "" || playerName == "" {
+		return false
+	}
+	b := strings.ToLower(botName)
+	p := strings.ToLower(playerName)
+	return p == b || strings.HasPrefix(p, b+"_")
+}
+
+func (bt *botTracker) TakeByName(roomID, playerName string) []*managedBot {
+	if bt == nil || playerName == "" {
+		return nil
+	}
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	var taken []*managedBot
+	kept := bt.bots[:0]
+	for _, b := range bt.bots {
+		if (roomID == "" || b.RoomID == roomID) && matchesBotName(b.Name, playerName) {
+			taken = append(taken, b)
+		} else {
+			kept = append(kept, b)
+		}
+	}
+	bt.bots = kept
+	return taken
+}
+
+func (bt *botTracker) TakeByRoom(roomID string) []*managedBot {
+	if bt == nil || roomID == "" {
+		return nil
+	}
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	var taken []*managedBot
+	kept := bt.bots[:0]
+	for _, b := range bt.bots {
+		if b.RoomID == roomID {
+			taken = append(taken, b)
+		} else {
+			kept = append(kept, b)
+		}
+	}
+	bt.bots = kept
+	return taken
+}
+
+func (bt *botTracker) TakeAll() []*managedBot {
+	if bt == nil {
+		return nil
+	}
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	taken := bt.bots
+	bt.bots = nil
+	return taken
+}
+
+func (bt *botTracker) StopBots(ctx context.Context, list []*managedBot) {
+	if bt == nil || len(list) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, b := range list {
+		wg.Add(1)
+		go func(bot *managedBot) {
+			defer wg.Done()
+			if bot.ContainerID != "" && bt.stopDocker != nil {
+				if err := bt.stopDocker(ctx, bot.ContainerID); err != nil {
+					slog.Warn("failed to stop bot container", "name", bot.Name, "container_id", bot.ContainerID, "err", err)
+				} else {
+					slog.Info("stopped bot container", "name", bot.Name, "container_id", bot.ContainerID)
+				}
+			}
+			if bot.Cmd != nil && bt.stopLocal != nil {
+				if err := bt.stopLocal(bot.Cmd); err != nil {
+					slog.Warn("failed to stop local bot process", "name", bot.Name, "err", err)
+				} else {
+					slog.Info("stopped local bot process", "name", bot.Name)
+				}
+			}
+		}(b)
+	}
+	wg.Wait()
+}
+
+func (bt *botTracker) StopByName(ctx context.Context, roomID, playerName string) {
+	bt.StopBots(ctx, bt.TakeByName(roomID, playerName))
+}
+
+func (bt *botTracker) StopByRoom(ctx context.Context, roomID string) {
+	bt.StopBots(ctx, bt.TakeByRoom(roomID))
+}
+
+func (bt *botTracker) StopAll(ctx context.Context) {
+	bt.StopBots(ctx, bt.TakeAll())
+}
+
+func stopLocalProcess(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		if killErr := cmd.Process.Kill(); killErr != nil && killErr != os.ErrProcessDone {
+			return killErr
+		}
+	}
+	return nil
+}
+
+func newDockerClient(socketPath string, timeout time.Duration) *http.Client {
+	dialer := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", socketPath)
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: dialer,
+		},
+	}
+}
+
+func stopDockerContainer(ctx context.Context, socketPath, containerID string) error {
+	if containerID == "" {
+		return nil
+	}
+	client := newDockerClient(socketPath, 5*time.Second)
+	return stopDockerContainerWithClient(ctx, client, "http://localhost", containerID)
+}
+
+func stopDockerContainerWithClient(ctx context.Context, client *http.Client, baseURL, containerID string) error {
+	if containerID == "" {
+		return nil
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	escapedID := url.PathEscape(containerID)
+
+	stopURL := fmt.Sprintf("%s/containers/%s/stop?t=2", baseURL, escapedID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, stopURL, nil)
+	if err != nil {
+		return fmt.Errorf("create docker stop request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNoContent ||
+			resp.StatusCode == http.StatusNotModified ||
+			resp.StatusCode == http.StatusNotFound {
+			return nil
+		}
+	}
+
+	delURL := fmt.Sprintf("%s/containers/%s?force=true", baseURL, escapedID)
+	delReq, delErr := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+	if delErr != nil {
+		return fmt.Errorf("create docker remove request: %w", delErr)
+	}
+	delResp, delDoErr := client.Do(delReq)
+	if delDoErr != nil {
+		return fmt.Errorf("docker force remove container %s: %w", containerID, delDoErr)
+	}
+	defer func() { _ = delResp.Body.Close() }()
+
+	if delResp.StatusCode == http.StatusNoContent ||
+		delResp.StatusCode == http.StatusOK ||
+		delResp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return fmt.Errorf("docker force remove container %s returned status %s", containerID, delResp.Status)
+}
+
+func generateBotName(prefix string) string {
+	b := make([]byte, 2)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%s%04x", prefix, time.Now().UnixNano()&0xffff)
+	}
+	return prefix + hex.EncodeToString(b)
+}
+
+func (s *Server) stopBotByNameAsync(roomID, playerName string) {
+	if s.bots == nil || playerName == "" {
+		return
+	}
+	matched := s.bots.TakeByName(roomID, playerName)
+	if len(matched) == 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.bots.StopBots(ctx, matched)
+	}()
+}
+
+func (s *Server) stopBotsForRoom(roomID string) {
+	if s.bots == nil || roomID == "" {
+		return
+	}
+	matched := s.bots.TakeByRoom(roomID)
+	if len(matched) == 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.bots.StopBots(ctx, matched)
+	}()
+}
+
+func (s *Server) stopAllBots() {
+	if s.bots == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.bots.StopAll(ctx)
 }
 
 func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
@@ -68,14 +338,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			dialer := func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return net.Dial("unix", dockerSocketPath)
-			}
-			client := &http.Client{
-				Transport: &http.Transport{
-					DialContext: dialer,
-				},
-			}
+			client := newDockerClient(dockerSocketPath, 10*time.Second)
 
 			resp, getErr := client.Get(fmt.Sprintf("http://localhost/containers/%s/json", hostname))
 			if getErr != nil {
@@ -83,7 +346,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to contact Docker daemon")
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			if resp.StatusCode != http.StatusOK {
 				slog.Error("Docker API inspect returned non-200 status", "status", resp.Status)
@@ -116,7 +379,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 
 			if botType == "ppo" || botType == "rl" {
 				imageName = "lil-poker-rl"
-				botName = fmt.Sprintf("PPO_Bot_%d", time.Now().Unix()%1000)
+				botName = generateBotName("PPO_Bot_")
 				containerCmd = []string{
 					"python", "-m", "agent.play_live",
 					"--room", r2.ID,
@@ -126,7 +389,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				imageName = "lil-poker-mccfr"
-				botName = fmt.Sprintf("CFR_Bot_%d", time.Now().Unix()%1000)
+				botName = generateBotName("CFR_Bot_")
 				containerCmd = []string{
 					"--room", r2.ID,
 					"--url", backendURL,
@@ -141,14 +404,21 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				AutoRemove  bool   `json:"AutoRemove"`
 			}
 			type CreateContainerReq struct {
-				Image      string         `json:"Image"`
-				Cmd        []string       `json:"Cmd"`
-				HostConfig HostConfigType `json:"HostConfig"`
+				Image      string            `json:"Image"`
+				Cmd        []string          `json:"Cmd"`
+				Labels     map[string]string `json:"Labels"`
+				HostConfig HostConfigType    `json:"HostConfig"`
 			}
 
 			createPayload := CreateContainerReq{
 				Image: imageName,
 				Cmd:   containerCmd,
+				Labels: map[string]string{
+					"lil-poker.managed-bot": "true",
+					"lil-poker.room-id":     r2.ID,
+					"lil-poker.bot-name":    botName,
+					"lil-poker.server-id":   s.serverID,
+				},
 				HostConfig: HostConfigType{
 					NetworkMode: networkName,
 					AutoRemove:  true,
@@ -169,7 +439,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to request container creation")
 				return
 			}
-			defer postResp.Body.Close()
+			defer func() { _ = postResp.Body.Close() }()
 
 			if postResp.StatusCode == http.StatusNotFound {
 				slog.Error(fmt.Sprintf("Docker image '%s' not found", imageName))
@@ -196,16 +466,24 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			startResp, startErr := client.Post(startUrl, "application/json", nil)
 			if startErr != nil {
 				slog.Error("Failed to start container via Docker API", "err", startErr)
+				_ = stopDockerContainer(context.Background(), dockerSocketPath, createResp.ID)
 				writeError(w, http.StatusInternalServerError, "failed to start bot container")
 				return
 			}
-			defer startResp.Body.Close()
+			defer func() { _ = startResp.Body.Close() }()
 
 			if startResp.StatusCode != http.StatusNoContent && startResp.StatusCode != http.StatusOK {
 				slog.Error("Docker container start returned status", "status", startResp.Status)
+				_ = stopDockerContainer(context.Background(), dockerSocketPath, createResp.ID)
 				writeError(w, http.StatusInternalServerError, "Docker failed to start container")
 				return
 			}
+
+			s.bots.Register(&managedBot{
+				Name:        botName,
+				RoomID:      r2.ID,
+				ContainerID: createResp.ID,
+			})
 
 			slog.Info("Successfully spawned bot inside Docker container", "name", botName, "image", imageName, "id", createResp.ID)
 			writeJSON(w, http.StatusCreated, map[string]string{
@@ -223,7 +501,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		var execCmd *exec.Cmd
 
 		if botType == "ppo" || botType == "rl" {
-			botName = fmt.Sprintf("PPO_Bot_%d", time.Now().Unix()%1000)
+			botName = generateBotName("PPO_Bot_")
 			pythonPath := "/mnt/e/lil-poker-rl/.venv/bin/python"
 			botDir := "/mnt/e/lil-poker-rl"
 
@@ -242,7 +520,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			execCmd = exec.Command(pythonPath, "-m", "agent.play_live", "--room", r2.ID, "--url", backendURL, "--name", botName, "--device", "cpu")
 			execCmd.Dir = botDir
 		} else {
-			botName = fmt.Sprintf("CFR_Bot_%d", time.Now().Unix()%1000)
+			botName = generateBotName("CFR_Bot_")
 			cwd, _ := os.Getwd()
 			rustDir := filepath.Join(cwd, "..", "lil-poker-rs")
 
@@ -254,6 +532,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		execCmd.Stdout = os.Stdout
 		execCmd.Stderr = os.Stderr
 
@@ -264,14 +543,21 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		go func() {
-			waitErr := execCmd.Wait()
+		s.bots.Register(&managedBot{
+			Name:   botName,
+			RoomID: r2.ID,
+			Cmd:    execCmd,
+		})
+
+		go func(cmd *exec.Cmd, name string) {
+			waitErr := cmd.Wait()
+			s.bots.UnregisterCmd(cmd)
 			if waitErr != nil {
-				slog.Info("Local bot process exited", "name", botName, "err", waitErr)
+				slog.Info("Local bot process exited", "name", name, "err", waitErr)
 			} else {
-				slog.Info("Local bot process exited cleanly", "name", botName)
+				slog.Info("Local bot process exited cleanly", "name", name)
 			}
-		}()
+		}(execCmd, botName)
 
 		slog.Info("Successfully spawned local bot process", "name", botName)
 		writeJSON(w, http.StatusCreated, map[string]string{

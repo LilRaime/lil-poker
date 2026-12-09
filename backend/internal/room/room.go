@@ -112,11 +112,18 @@ func (room *Room) Info() RoomInfo {
 }
 
 type RoomManager struct {
-	mu       sync.RWMutex
-	rooms    map[string]*Room
-	done     chan struct{}
-	serverID string
-	rdb      *redis.Client
+	mu          sync.RWMutex
+	rooms       map[string]*Room
+	done        chan struct{}
+	serverID    string
+	rdb         *redis.Client
+	onRoomClose func(roomID string)
+}
+
+func (rm *RoomManager) SetOnRoomClose(fn func(roomID string)) {
+	rm.mu.Lock()
+	rm.onRoomClose = fn
+	rm.mu.Unlock()
 }
 
 func NewRoomManager(serverID string, rdb *redis.Client) *RoomManager {
@@ -189,12 +196,20 @@ func (rm *RoomManager) GetRoom(id string) (*Room, bool) {
 
 func (rm *RoomManager) DeleteRoom(id string) {
 	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	if r, ok := rm.rooms[id]; ok {
-		r.Close()
+	r, ok := rm.rooms[id]
+	cb := rm.onRoomClose
+	if ok {
 		delete(rm.rooms, id)
 		if rm.rdb != nil {
 			_ = rm.rdb.HDel(context.Background(), "poker:rooms", id).Err()
+		}
+	}
+	rm.mu.Unlock()
+
+	if ok {
+		r.Close()
+		if cb != nil {
+			cb(id)
 		}
 	}
 }
@@ -323,6 +338,7 @@ func (rm *RoomManager) janitor() {
 
 			if len(toDelete) > 0 {
 				rm.mu.Lock()
+				cb := rm.onRoomClose
 				for _, id := range toDelete {
 					delete(rm.rooms, id)
 					if rm.rdb != nil {
@@ -333,6 +349,9 @@ func (rm *RoomManager) janitor() {
 
 				for _, r := range toClose {
 					go r.Close()
+					if cb != nil {
+						go cb(r.ID)
+					}
 				}
 			}
 		}

@@ -84,6 +84,8 @@ type Game struct {
 	BigBlindIdx         int
 	LastRaiseSize       int
 	MaxRebuys           int
+	currentHand         *handTracker
+	lastCompletedHand   *CompletedHand
 }
 
 func NewGame(smallBlind, bigBlind int) *Game {
@@ -112,6 +114,8 @@ func (g *Game) Reset(smallBlind, bigBlind int) {
 	g.SmallBlindIdx = -1
 	g.BigBlindIdx = -1
 	g.LastRaiseSize = bigBlind
+	g.currentHand = nil
+	g.lastCompletedHand = nil
 	for _, p := range g.Players {
 		p.Hole = make([]card.Card, 0)
 		p.Bet = 0
@@ -275,6 +279,7 @@ func (g *Game) Start() error {
 	g.SmallBlindIdx = sbIdx
 	g.BigBlindIdx = bbIdx
 	g.LastRaiseSize = g.BigBlind
+	g.startHandTracker()
 
 	g.postBlind(g.Players[sbIdx], g.SmallBlind)
 	g.postBlind(g.Players[bbIdx], g.BigBlind)
@@ -312,6 +317,7 @@ func (g *Game) playerContribute(p *Player, amount int) {
 	p.Bet += amount
 	p.TotalContributed += amount
 	g.Pot += amount
+	g.recordContribution(p.ID, amount)
 	if p.Chips == 0 {
 		p.AllIn = true
 	}
@@ -356,15 +362,11 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 		return errors.New("player has no chips and cannot act")
 	}
 
-	switch action {
-	case ActionCall, ActionRaise, ActionAllIn:
-		if g.Phase == PhasePreFlop {
-			if !player.IsVPIPThisHand {
-				player.IsVPIPThisHand = true
-				player.HandsVPIP++
-			}
-		}
-	}
+	phase := g.Phase
+	toCall := g.CurrentBet - player.Bet
+	betBefore := g.CurrentBet
+	potBefore := g.Pot
+	chipsBefore := player.Chips
 
 	switch action {
 
@@ -416,6 +418,20 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 			g.resetOtherPlayersActed(player)
 		}
 	}
+
+	switch action {
+	case ActionCall, ActionRaise, ActionAllIn:
+		if phase == PhasePreFlop {
+			if !player.IsVPIPThisHand {
+				player.IsVPIPThisHand = true
+				player.HandsVPIP++
+			}
+		}
+	}
+
+	contributed := chipsBefore - player.Chips
+	isAggressive := action == ActionRaise || (action == ActionAllIn && player.Bet > betBefore)
+	g.recordAction(player.ID, phase, action, contributed, toCall, potBefore, isAggressive)
 
 	player.Acted = true
 
@@ -491,15 +507,19 @@ func (g *Game) nextPhase() {
 	switch g.Phase {
 	case PhasePreFlop:
 		g.Phase = PhaseFlop
+		g.recordPhaseTransition(g.Phase)
 
 	case PhaseFlop:
 		g.Phase = PhaseTurn
+		g.recordPhaseTransition(g.Phase)
 
 	case PhaseTurn:
 		g.Phase = PhaseRiver
+		g.recordPhaseTransition(g.Phase)
 
 	case PhaseRiver:
 		g.Phase = PhaseShowdown
+		g.recordPhaseTransition(g.Phase)
 		g.Showdown()
 	default:
 		return
@@ -719,6 +739,7 @@ func (g *Game) Showdown() []Winner {
 	if len(active) == 1 {
 		won := g.Pot
 		active[0].Chips += won
+		g.finalizeHandFoldOut(active[0], won)
 		g.Pot = 0
 
 		for _, p := range g.Players {
@@ -737,12 +758,17 @@ func (g *Game) Showdown() []Winner {
 	}
 
 	winnings := make(map[string]int)
+	uncalledReturned := make(map[string]int)
 	playerHands := make(map[string]hand.Result)
 
 	for {
 		subPot, contributors := g.getNextSubPot()
 		if subPot == 0 || len(contributors) == 0 {
 			break
+		}
+
+		if len(contributors) == 1 {
+			uncalledReturned[contributors[0].ID] += subPot
 		}
 
 		evals := g.evaluateHands(contributors, playerHands)
@@ -791,6 +817,7 @@ func (g *Game) Showdown() []Winner {
 		}
 	}
 
+	g.finalizeHandShowdown(active, winnings, uncalledReturned, playerHands)
 	g.LastWinners = winners
 	return winners
 }
@@ -841,6 +868,7 @@ func (g *Game) SitOut(playerID string) error {
 					}
 				} else {
 					p.Folded = true
+					g.recordPassiveFold(playerID)
 					if g.countNonFolded() == 1 {
 						g.Showdown()
 					}
@@ -886,6 +914,7 @@ func (g *Game) RemovePlayer(playerID string) error {
 				_ = g.Act(playerID, action, 0)
 			} else {
 				p.Folded = true
+				g.recordPassiveFold(playerID)
 				if g.countNonFolded() == 1 {
 					g.Showdown()
 				}

@@ -32,6 +32,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/game/status", s.handleStatus)
 	mux.HandleFunc("GET /api/game/ws", s.handleWS)
 	mux.HandleFunc("POST /api/game/show-cards", s.limit(s.limitBody(s.handleShowCards, bodyLimit), s.generalLimiter))
+	mux.HandleFunc("GET /api/dashboard", s.limit(s.handleDashboard, s.generalLimiter))
+	mux.HandleFunc("GET /api/dashboard/hands", s.limit(s.handleDashboardHands, s.generalLimiter))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" {

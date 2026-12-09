@@ -1,7 +1,14 @@
 import React, { useState } from "react";
+import { IconAlert, IconSpade } from "./Icons";
 
 interface AuthProps {
-  onAuthSuccess: (uuid: string, username: string, chips: number, isGuest?: boolean, guestPassword?: string) => void;
+  onAuthSuccess: (
+    uuid: string,
+    username: string,
+    chips: number,
+    isGuest?: boolean,
+    guestPassword?: string
+  ) => void;
 }
 
 export default function Auth({ onAuthSuccess }: AuthProps) {
@@ -37,7 +44,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
     setLoading(true);
 
     let endpoint = "/api/auth/login";
-    const bodyData: any = { username: trimmedUsername };
+    const bodyData: Record<string, string> = { username: trimmedUsername };
 
     if (mode === "register") {
       endpoint = "/api/auth/register";
@@ -61,7 +68,13 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
         throw new Error(data.error || "Authentication failed");
       }
 
-      onAuthSuccess(data.uuid, data.username, data.chips || 10000, mode === "guest", data.password);
+      onAuthSuccess(
+        data.uuid,
+        data.username,
+        data.chips || 10000,
+        mode === "guest",
+        data.password
+      );
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -70,87 +83,63 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[600px] rounded-full bg-purple-600/5 blur-3xl" />
-      </div>
-
-      <div className="w-full max-w-md glass-panel p-8 rounded-2xl shadow-2xl relative overflow-hidden border border-white/10 animate-fade-in">
-        <div className="absolute -top-12 -right-12 w-36 h-36 bg-purple-600/10 blur-3xl rounded-full" />
-        <div className="absolute -bottom-12 -left-12 w-36 h-36 bg-indigo-600/10 blur-3xl rounded-full" />
-
-        <div className="text-center mb-8">
-          <div className="text-5xl mb-4 animate-bounce">♠️ ♥️ ♦️ ♣️</div>
-          <h2 className="text-2xl font-black tracking-wide text-slate-100">
-            {mode === "login" ? "Welcome Back" : mode === "register" ? "Create Account" : "Play Instantly"}
-          </h2>
-          <p className="text-slate-400 text-sm mt-1">
+    <div className="min-h-screen rangeline-grid flex flex-col items-center justify-center p-4 relative">
+      <div className="w-full max-w-md bg-surface border border-rim rounded-2xl p-7 sm:p-8 shadow-2xl animate-fade-in">
+        <div className="flex flex-col items-center text-center mb-7">
+          <div className="w-10 h-10 rounded-xl bg-subtle border border-rim-strong flex items-center justify-center text-accent mb-3.5">
+            <IconSpade className="w-5 h-5" />
+          </div>
+          <div className="font-mono text-xs uppercase tracking-[0.2em] text-ink-muted mb-1">
+            LIL-POKER
+          </div>
+          <h2 className="text-xl font-semibold text-ink">
             {mode === "login"
-              ? "Sign in to play real-time poker"
+              ? "Sign in to play"
               : mode === "register"
-                ? "Sign up to start with 1,000 chips"
-                : "Enter a nickname to start with 1,000 chips"}
+                ? "Create account"
+                : "Instant guest seat"}
+          </h2>
+          <p className="text-ink-muted text-xs mt-1">
+            {mode === "login"
+              ? "Real-time No-Limit Hold'em"
+              : mode === "register"
+                ? "Start with 10,000 chips & tracked stats"
+                : "Enter a nickname to jump straight to a table"}
           </p>
         </div>
 
-        <div className="flex bg-slate-950/60 p-1 rounded-xl mb-6 border border-white/5">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("login");
-              setError(null);
-              setPassword("");
-              setConfirmPassword("");
-            }}
-            className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${mode === "login"
-                ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md"
-                : "text-slate-400 hover:text-slate-200"
+        <div className="grid grid-cols-3 bg-subtle p-1 rounded-xl mb-6 border border-rim gap-1">
+          {(["login", "register", "guest"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => {
+                setMode(tab);
+                setError(null);
+                setPassword("");
+                setConfirmPassword("");
+              }}
+              className={`py-2 text-xs font-medium rounded-lg capitalize transition-colors ${
+                mode === tab
+                  ? "bg-elevated text-accent border border-rim-strong"
+                  : "text-ink-muted hover:text-ink border border-transparent"
               }`}
-          >
-            Login
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("register");
-              setError(null);
-              setPassword("");
-              setConfirmPassword("");
-            }}
-            className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${mode === "register"
-                ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md"
-                : "text-slate-400 hover:text-slate-200"
-              }`}
-          >
-            Register
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("guest");
-              setError(null);
-              setPassword("");
-              setConfirmPassword("");
-            }}
-            className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${mode === "guest"
-                ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md"
-                : "text-slate-400 hover:text-slate-200"
-              }`}
-          >
-            Guest
-          </button>
+            >
+              {tab}
+            </button>
+          ))}
         </div>
 
         {error && (
-          <div className="mb-4 bg-red-950/40 border border-red-500/20 text-red-200 text-xs px-4 py-3 rounded-xl flex items-center space-x-2 font-semibold">
-            <span>⚠️</span>
+          <div className="mb-4 bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-2">
+            <IconAlert className="w-4 h-4 flex-shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xxs uppercase tracking-widest text-slate-400 mb-1.5 font-bold">
+            <label className="block font-mono text-[10px] uppercase tracking-widest text-ink-dim mb-1.5">
               Username
             </label>
             <input
@@ -160,13 +149,13 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Username"
-              className="w-full bg-slate-900 border border-white/10 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl px-4 py-3 text-sm font-semibold transition-all focus:outline-none text-white"
+              className="w-full bg-subtle border border-rim focus:border-accent rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder-ink-dim transition-colors focus:outline-none"
             />
           </div>
 
           {mode !== "guest" && (
             <div>
-              <label className="block text-xxs uppercase tracking-widest text-slate-400 mb-1.5 font-bold">
+              <label className="block font-mono text-[10px] uppercase tracking-widest text-ink-dim mb-1.5">
                 Password
               </label>
               <input
@@ -175,14 +164,14 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full bg-slate-900 border border-white/10 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl px-4 py-3 text-sm font-semibold transition-all focus:outline-none text-white"
+                className="w-full bg-subtle border border-rim focus:border-accent rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder-ink-dim transition-colors focus:outline-none"
               />
             </div>
           )}
 
           {mode === "register" && (
-            <div className="animate-slide-down">
-              <label className="block text-xxs uppercase tracking-widest text-slate-400 mb-1.5 font-bold">
+            <div className="animate-fade-in">
+              <label className="block font-mono text-[10px] uppercase tracking-widest text-ink-dim mb-1.5">
                 Confirm Password
               </label>
               <input
@@ -191,7 +180,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full bg-slate-900 border border-white/10 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl px-4 py-3 text-sm font-semibold transition-all focus:outline-none text-white"
+                className="w-full bg-subtle border border-rim focus:border-accent rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder-ink-dim transition-colors focus:outline-none"
               />
             </div>
           )}
@@ -199,10 +188,10 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full mt-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 py-3.5 rounded-xl font-bold tracking-wide shadow-lg hover:shadow-indigo-500/20 active:translate-y-px transition-all text-white flex justify-center items-center"
+            className="w-full mt-2 bg-accent hover:bg-accent-hover disabled:opacity-50 py-3 rounded-xl font-semibold text-sm transition-colors text-accent-ink flex justify-center items-center"
           >
             {loading ? (
-              <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="w-4 h-4 border-2 border-accent-ink border-t-transparent rounded-full animate-spin" />
             ) : mode === "login" ? (
               "Login to Play"
             ) : mode === "register" ? (

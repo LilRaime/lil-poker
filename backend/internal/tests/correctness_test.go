@@ -166,3 +166,52 @@ func TestConnectionCollision(t *testing.T) {
 		t.Error("expected player1 to be disconnected after collision")
 	}
 }
+
+func TestSnapshotMinRaiseAfterReraise(t *testing.T) {
+	sg := room.NewSafeGame(50, 100)
+	sg.Lock()
+	g := sg.GetGame()
+	_ = g.AddPlayer("p1", "Alice", 5000, 0)
+	_ = g.AddPlayer("p2", "Bob", 5000, 1)
+	if err := g.Start(); err != nil {
+		sg.Unlock()
+		t.Fatalf("Start failed: %v", err)
+	}
+	if err := g.Act(g.ActivePlayerID, game.ActionRaise, 250); err != nil {
+		sg.Unlock()
+		t.Fatalf("Raise to 250 failed: %v", err)
+	}
+	sg.Unlock()
+
+	snap := sg.GetStatus("p2", 0, 0)
+	if snap.CurrentBet != 250 {
+		t.Errorf("expected CurrentBet=250, got %d", snap.CurrentBet)
+	}
+	if snap.LastRaiseSize != 150 {
+		t.Errorf("expected LastRaiseSize=150, got %d", snap.LastRaiseSize)
+	}
+	if snap.MinRaise != 400 {
+		t.Errorf("expected MinRaise=400, got %d", snap.MinRaise)
+	}
+
+	sg.Lock()
+	if err := g.Act(g.ActivePlayerID, game.ActionCall, 0); err != nil {
+		sg.Unlock()
+		t.Fatalf("Call failed: %v", err)
+	}
+	sg.Unlock()
+
+	flopSnap := sg.GetStatus("p1", 0, 0)
+	if flopSnap.Phase != "Flop" {
+		t.Fatalf("expected Flop, got %s", flopSnap.Phase)
+	}
+	if flopSnap.CurrentBet != 0 {
+		t.Errorf("expected CurrentBet=0 on Flop, got %d", flopSnap.CurrentBet)
+	}
+	if flopSnap.LastRaiseSize != 100 {
+		t.Errorf("expected LastRaiseSize=100 on Flop, got %d", flopSnap.LastRaiseSize)
+	}
+	if flopSnap.MinRaise != 100 {
+		t.Errorf("expected MinRaise=100 on Flop, got %d", flopSnap.MinRaise)
+	}
+}

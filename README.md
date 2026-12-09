@@ -5,12 +5,12 @@
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="screenshots/1.png" alt="Lil Poker Login/Authentication" width="49%" />
-  <img src="screenshots/2.png" alt="Lil Poker Room Browser / Lobby" width="49%" />
+  <img src="docs/screenshots/table-gameplay.png" alt="Lil Poker Active Table Gameplay" width="49%" />
+  <img src="docs/screenshots/table-showdown.png" alt="Lil Poker Showdown & Hand Result" width="49%" />
 </p>
 <p align="center">
-  <img src="screenshots/3.png" alt="Lil Poker Game Room Table" width="49%" />
-  <img src="screenshots/4.png" alt="Lil Poker Gameplay in Action" width="49%" />
+  <img src="docs/screenshots/analytics-dashboard.png" alt="Lil Poker Player Analytics Dashboard" width="49%" />
+  <img src="docs/screenshots/room-lobby.png" alt="Lil Poker Table Directory / Lobby" width="49%" />
 </p>
 
 ---
