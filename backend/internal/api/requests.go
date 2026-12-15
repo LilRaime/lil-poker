@@ -9,6 +9,11 @@ type CreateRoomRequest struct {
 	StartingChips       *int   `json:"starting_chips,omitempty"`
 	MaxRebuys           int    `json:"max_rebuys,omitempty"`
 	TurnTimeoutSecs     int    `json:"turn_timeout_secs,omitempty"`
+	Password            string `json:"password,omitempty"`
+}
+
+type UnlockRoomRequest struct {
+	Password string `json:"password"`
 }
 
 type CreateGameRequest struct {

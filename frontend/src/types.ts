@@ -11,6 +11,7 @@ export interface RoomInfo {
   creator_id: string;
   blind_escalation_mins?: number;
   starting_chips: number;
+  has_password?: boolean;
 }
 
 export interface PlayerStatus {
@@ -89,6 +90,7 @@ export interface GameStateResponse {
   sub_pots?: SubPot[];
   observers?: string[];
   starting_chips: number;
+  has_password?: boolean;
 }
 
 export interface DashboardUser {

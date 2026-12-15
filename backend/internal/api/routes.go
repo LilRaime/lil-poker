@@ -21,6 +21,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/rebuy", s.limit(s.limitBody(s.handleRebuy, bodyLimit), s.authLimiter))
 	mux.HandleFunc("GET /api/rooms", s.handleListRooms)
 	mux.HandleFunc("POST /api/rooms", s.limit(s.limitBody(s.handleCreateRoom, bodyLimit), s.generalLimiter))
+	mux.HandleFunc("GET /api/game/access", s.handleRoomAccess)
+	mux.HandleFunc("POST /api/game/unlock", s.limit(s.limitBody(s.handleUnlockRoom, bodyLimit), s.authLimiter))
 	mux.HandleFunc("POST /api/game/create", s.limit(s.limitBody(s.handleCreate, bodyLimit), s.generalLimiter))
 	mux.HandleFunc("POST /api/game/players", s.limit(s.limitBody(s.handleAddPlayer, bodyLimit), s.generalLimiter))
 	mux.HandleFunc("POST /api/game/start", s.limit(s.limitBody(s.handleStart, bodyLimit), s.generalLimiter))

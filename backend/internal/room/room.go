@@ -34,6 +34,7 @@ type RoomInfo struct {
 	StartingChips       int    `json:"starting_chips"`
 	MaxRebuys           int    `json:"max_rebuys"`
 	TurnTimeoutSecs     int    `json:"turn_timeout_secs"`
+	HasPassword         bool   `json:"has_password"`
 }
 
 type Room struct {
@@ -51,9 +52,10 @@ type Room struct {
 	StartingChips       int
 	MaxRebuys           int
 	TurnTimeoutSecs     int
+	access              roomAccess
 }
 
-func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int) *Room {
+func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int, passwordHash string) *Room {
 	sg := NewSafeGame(sb, bb)
 	sg.CreatorID = creatorID
 	if maxPlayers < 2 || maxPlayers > 8 {
@@ -72,6 +74,7 @@ func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, sta
 		MaxRebuys:           maxRebuys,
 		TurnTimeoutSecs:     turnTimeoutSecs,
 	}
+	r.access.init(passwordHash, creatorID)
 	sg.game.BlindEscalationMins = escalationMins
 	sg.game.MaxRebuys = maxRebuys
 	return r
@@ -108,6 +111,7 @@ func (room *Room) Info() RoomInfo {
 		StartingChips:       room.StartingChips,
 		MaxRebuys:           room.MaxRebuys,
 		TurnTimeoutSecs:     room.TurnTimeoutSecs,
+		HasPassword:         room.HasPassword(),
 	}
 }
 
@@ -158,7 +162,7 @@ func (rm *RoomManager) generateID() string {
 	}
 }
 
-func (rm *RoomManager) CreateRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int) *Room {
+func (rm *RoomManager) CreateRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int, passwordHash string) *Room {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if id == "" {
@@ -168,7 +172,7 @@ func (rm *RoomManager) CreateRoom(id, name, creatorID string, maxPlayers, sb, bb
 			id = rm.generateID()
 		}
 	}
-	r := newRoom(id, name, creatorID, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs)
+	r := newRoom(id, name, creatorID, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs, passwordHash)
 	rm.rooms[id] = r
 
 	if rm.rdb != nil {

@@ -380,6 +380,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			if botType == "ppo" || botType == "rl" {
 				imageName = "lil-poker-rl"
 				botName = generateBotName("PPO_Bot_")
+				r2.AllowBotName(botName)
 				containerCmd = []string{
 					"python", "-m", "agent.play_live",
 					"--room", r2.ID,
@@ -390,6 +391,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			} else {
 				imageName = "lil-poker-mccfr"
 				botName = generateBotName("CFR_Bot_")
+				r2.AllowBotName(botName)
 				containerCmd = []string{
 					"--room", r2.ID,
 					"--url", backendURL,
@@ -502,6 +504,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 
 		if botType == "ppo" || botType == "rl" {
 			botName = generateBotName("PPO_Bot_")
+			r2.AllowBotName(botName)
 			pythonPath := "/mnt/e/lil-poker-rl/.venv/bin/python"
 			botDir := "/mnt/e/lil-poker-rl"
 
@@ -521,6 +524,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			execCmd.Dir = botDir
 		} else {
 			botName = generateBotName("CFR_Bot_")
+			r2.AllowBotName(botName)
 			cwd, _ := os.Getwd()
 			rustDir := filepath.Join(cwd, "..", "lil-poker-rs")
 

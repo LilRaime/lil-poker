@@ -84,8 +84,86 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 
 		roomID := r.URL.Query().Get("room")
-		r2 := s.rm.CreateRoom(roomID, req.Name, creatorID, req.MaxPlayers, req.SmallBlind, req.BigBlind, escalationMins, startingChips, maxRebuys, turnTimeout)
+		passwordHash := ""
+		if req.Password != "" {
+			if len(req.Password) < room.MinRoomPasswordLen || len(req.Password) > room.MaxRoomPasswordLen {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("room password must be %d-%d characters", room.MinRoomPasswordLen, room.MaxRoomPasswordLen))
+				return
+			}
+			h, err := room.HashRoomPassword(req.Password)
+			if err != nil {
+				slog.Error("failed to hash room password", "err", err)
+				writeError(w, http.StatusInternalServerError, "failed to set room password")
+				return
+			}
+			passwordHash = h
+		}
+		r2 := s.rm.CreateRoom(roomID, req.Name, creatorID, req.MaxPlayers, req.SmallBlind, req.BigBlind, escalationMins, startingChips, maxRebuys, turnTimeout, passwordHash)
 		writeJSON(w, http.StatusCreated, r2.Info())
+	})(w, r)
+}
+
+func (s *Server) denyRoomAccess(w http.ResponseWriter, r2 *room.Room, user *store.User) bool {
+	if !r2.HasPassword() {
+		return false
+	}
+	if user == nil {
+		if s.bypassAuth {
+			return false
+		}
+		writeError(w, http.StatusUnauthorized, "must be logged in")
+		return true
+	}
+	if r2.CanAccess(user.UUID, user.Username) {
+		return false
+	}
+	writeError(w, http.StatusForbidden, "room password required")
+	return true
+}
+
+func (s *Server) handleRoomAccess(w http.ResponseWriter, r *http.Request) {
+	r2 := s.roomFromRequest(w, r)
+	if r2 == nil {
+		return
+	}
+	user, err := s.getAuthenticatedUser(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+	hasPassword := r2.HasPassword()
+	unlocked := !hasPassword
+	if hasPassword && user != nil {
+		unlocked = r2.CanAccess(user.UUID, user.Username)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"name":         r2.Name,
+		"has_password": hasPassword,
+		"unlocked":     unlocked,
+	})
+}
+
+func (s *Server) handleUnlockRoom(w http.ResponseWriter, r *http.Request) {
+	r2 := s.roomFromRequest(w, r)
+	if r2 == nil {
+		return
+	}
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request, user *store.User) {
+		var req UnlockRoomRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if user == nil {
+			writeError(w, http.StatusUnauthorized, "must be logged in")
+			return
+		}
+		if !r2.CheckPassword(req.Password) {
+			writeError(w, http.StatusForbidden, "incorrect room password")
+			return
+		}
+		r2.GrantAccess(user.UUID)
+		writeJSON(w, http.StatusOK, map[string]string{"message": "room unlocked"})
 	})(w, r)
 }
 
@@ -152,6 +230,9 @@ func (s *Server) handleAddPlayer(w http.ResponseWriter, r *http.Request) {
 
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, "invalid session user")
+		return
+	}
+	if s.denyRoomAccess(w, r2, user) {
 		return
 	}
 
@@ -377,6 +458,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, _ := s.getAuthenticatedUser(r)
+	if s.denyRoomAccess(w, r2, user) {
+		return
+	}
 	playerID := ""
 	if user != nil {
 		playerID = user.UUID
@@ -398,6 +482,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	if user == nil && !s.bypassAuth {
 		writeError(w, http.StatusUnauthorized, "session invalid")
+		return
+	}
+	if s.denyRoomAccess(w, r2, user) {
 		return
 	}
 
@@ -452,6 +539,9 @@ func (s *Server) handleSit(w http.ResponseWriter, r *http.Request) {
 	}
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	if s.denyRoomAccess(w, r2, user) {
 		return
 	}
 

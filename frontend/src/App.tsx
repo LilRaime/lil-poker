@@ -10,6 +10,7 @@ import SitOutBanner from "./components/SitOutBanner";
 import WaitingPanel from "./components/WaitingPanel";
 import ChatPanel from "./components/ChatPanel";
 import RoomBrowser from "./components/RoomBrowser";
+import RoomPasswordGate from "./components/RoomPasswordGate";
 import DashboardModal from "./components/DashboardModal";
 import { IconAlert } from "./components/Icons";
 import { usePokerSocket } from "./hooks/usePokerSocket";
@@ -17,6 +18,7 @@ import { useAuth } from "./hooks/useAuth";
 import { useGameActions } from "./hooks/useGameActions";
 import type { UseGameActionsReturn } from "./hooks/useGameActions";
 import { useRoom } from "./hooks/useRoom";
+import { useRoomAccess } from "./hooks/useRoomAccess";
 import { useTheme } from "./hooks/useTheme";
 
 export default function App() {
@@ -36,8 +38,14 @@ export default function App() {
 
   const { currentRoomId, currentRoomCreatorId, enterRoom, leaveRoom, setRoomCreatorId } = useRoom();
 
+  const { status: accessStatus, roomName: accessRoomName, unlock: unlockRoom } = useRoomAccess(
+    playerId,
+    currentRoomId
+  );
+  const roomAccessible = accessStatus === "granted";
+
   const { gameState, setGameState, errorMessage, setErrorMessage, connectionState, sendMessage } =
-    usePokerSocket(playerId, currentRoomId ?? "", leaveRoom);
+    usePokerSocket(playerId, roomAccessible ? (currentRoomId ?? "") : "", leaveRoom);
 
   useEffect(() => {
     if (gameState?.creator_id && gameState.creator_id !== currentRoomCreatorId) {
@@ -120,7 +128,7 @@ export default function App() {
     handleShowCardsToggle,
   } = useGameActions({
     playerId,
-    roomId: currentRoomId ?? "",
+    roomId: roomAccessible ? (currentRoomId ?? "") : "",
     hero,
     setGameState,
     setErrorMessage,
@@ -167,6 +175,7 @@ export default function App() {
     return (
       <>
         <RoomBrowser
+          playerId={playerId}
           playerName={playerName}
           playerChips={playerChips}
           onJoinRoom={enterRoom}
@@ -175,6 +184,17 @@ export default function App() {
         />
         <DashboardModal open={dashboardOpen} onClose={() => setDashboardOpen(false)} />
       </>
+    );
+  }
+
+  if (accessStatus === "locked") {
+    return (
+      <RoomPasswordGate
+        roomId={currentRoomId}
+        roomName={accessRoomName}
+        onUnlock={unlockRoom}
+        onCancel={leaveRoom}
+      />
     );
   }
 

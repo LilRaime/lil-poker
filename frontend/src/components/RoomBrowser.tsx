@@ -6,6 +6,7 @@ import {
   IconChart,
   IconCoins,
   IconHash,
+  IconLock,
   IconLogOut,
   IconPlus,
   IconSpade,
@@ -14,6 +15,7 @@ import {
 } from "./Icons";
 
 interface RoomBrowserProps {
+  playerId: string;
   playerName: string;
   playerChips: number;
   onJoinRoom: (roomId: string, creatorId?: string) => void;
@@ -22,6 +24,7 @@ interface RoomBrowserProps {
 }
 
 export default function RoomBrowser({
+  playerId,
   playerName,
   playerChips,
   onJoinRoom,
@@ -40,6 +43,11 @@ export default function RoomBrowser({
   const [blindEscalationMins, setBlindEscalationMins] = useState(5);
   const [chipMode, setChipMode] = useState<"tournament" | "persistent">("tournament");
   const [startingChips, setStartingChips] = useState(10000);
+  const [roomPassword, setRoomPassword] = useState("");
+
+  const [passwordPrompt, setPasswordPrompt] = useState<{ id: string; name: string; creatorId?: string } | null>(null);
+  const [promptPassword, setPromptPassword] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
 
   const [joinCode, setJoinCode] = useState("");
   const [showJoinCode, setShowJoinCode] = useState(false);
@@ -82,6 +90,10 @@ export default function RoomBrowser({
       setErrorMsg("Big blind must be greater than or equal to small blind");
       return;
     }
+    if (roomPassword && (roomPassword.length < 4 || roomPassword.length > 72)) {
+      setErrorMsg("Room password must be 4-72 characters");
+      return;
+    }
     setCreating(true);
     setErrorMsg(null);
     try {
@@ -90,7 +102,8 @@ export default function RoomBrowser({
         smallBlind,
         bigBlind,
         blindEscalationMins,
-        chipMode === "tournament" ? startingChips : 0
+        chipMode === "tournament" ? startingChips : 0,
+        roomPassword
       );
       onJoinRoom(room.id, room.creator_id);
     } catch (err: any) {
@@ -99,11 +112,45 @@ export default function RoomBrowser({
     }
   };
 
+  const requestJoin = (target: { id: string; name?: string; creatorId?: string; hasPassword?: boolean }) => {
+    if (target.hasPassword && target.creatorId !== playerId) {
+      setPasswordPrompt({ id: target.id, name: target.name ?? target.id, creatorId: target.creatorId });
+      setPromptPassword("");
+      setErrorMsg(null);
+      return;
+    }
+    onJoinRoom(target.id, target.creatorId);
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordPrompt || unlocking) return;
+    setUnlocking(true);
+    setErrorMsg(null);
+    try {
+      await pokerApi.unlockRoom(passwordPrompt.id, promptPassword);
+      const { id, creatorId } = passwordPrompt;
+      setPasswordPrompt(null);
+      setPromptPassword("");
+      onJoinRoom(id, creatorId);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to unlock room");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const handleJoinByCode = (e: React.FormEvent) => {
     e.preventDefault();
     const code = joinCode.trim().toUpperCase();
     if (!code) return;
-    onJoinRoom(code);
+    const known = rooms.find((r) => r.id === code);
+    requestJoin({
+      id: code,
+      name: known?.name,
+      creatorId: known?.creator_id,
+      hasPassword: known?.has_password,
+    });
   };
 
   return (
@@ -191,6 +238,41 @@ export default function RoomBrowser({
           <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs px-4 py-3 rounded-xl flex items-center gap-2">
             <IconAlert className="w-4 h-4 flex-shrink-0" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {passwordPrompt && (
+          <div className="bg-surface border border-rim-strong rounded-2xl p-5 space-y-3 animate-fade-in">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-ink-muted flex items-center gap-2">
+              <IconLock className="w-3.5 h-3.5 text-accent" />
+              Private table · {passwordPrompt.name}
+            </h3>
+            <form onSubmit={handleUnlock} className="flex gap-2.5">
+              <input
+                type="password"
+                value={promptPassword}
+                onChange={(e) => setPromptPassword(e.target.value)}
+                placeholder="Room password"
+                maxLength={72}
+                autoFocus
+                autoComplete="off"
+                className="flex-1 bg-subtle border border-rim rounded-xl px-4 py-2.5 text-sm text-ink placeholder-ink-dim focus:outline-none focus:border-accent transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={!promptPassword || unlocking}
+                className="bg-accent hover:bg-accent-hover disabled:opacity-40 text-accent-ink font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors"
+              >
+                {unlocking ? "..." : "Join"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPasswordPrompt(null)}
+                className="bg-subtle hover:bg-elevated text-ink-muted border border-rim px-4 py-2.5 rounded-xl text-sm transition-colors"
+              >
+                Cancel
+              </button>
+            </form>
           </div>
         )}
 
@@ -311,6 +393,21 @@ export default function RoomBrowser({
                 </div>
               )}
 
+              <div>
+                <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                  Room Password <span className="normal-case tracking-normal">(optional)</span>
+                </label>
+                <input
+                  type="password"
+                  value={roomPassword}
+                  onChange={(e) => setRoomPassword(e.target.value)}
+                  placeholder="Leave empty for a public room"
+                  maxLength={72}
+                  autoComplete="new-password"
+                  className="w-full bg-subtle border border-rim rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder-ink-dim focus:outline-none focus:border-accent transition-colors"
+                />
+              </div>
+
               <button
                 type="submit"
                 disabled={creating}
@@ -377,7 +474,7 @@ export default function RoomBrowser({
                   <div
                     key={room.id}
                     className="flex items-center justify-between px-5 py-3.5 hover:bg-elevated/60 transition-colors group cursor-pointer"
-                    onClick={() => onJoinRoom(room.id, room.creator_id)}
+                    onClick={() => requestJoin({ id: room.id, name: room.name, creatorId: room.creator_id, hasPassword: room.has_password })}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
@@ -390,6 +487,11 @@ export default function RoomBrowser({
                       </div>
                       <div className="flex items-center gap-2 mt-1 flex-wrap font-mono text-[11px] text-ink-muted">
                         <span className="text-ink-dim">#{room.id}</span>
+                        {room.has_password && (
+                          <span className="inline-flex items-center text-accent" title="Password protected">
+                            <IconLock className="w-3 h-3" />
+                          </span>
+                        )}
                         <span>·</span>
                         <span className="tabular-nums">
                           {room.small_blind}/{room.big_blind}
@@ -420,7 +522,7 @@ export default function RoomBrowser({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onJoinRoom(room.id, room.creator_id);
+                          requestJoin({ id: room.id, name: room.name, creatorId: room.creator_id, hasPassword: room.has_password });
                         }}
                         className="bg-subtle hover:bg-accent text-ink hover:text-accent-ink font-mono text-xs px-3 py-1.5 rounded-lg border border-rim-strong hover:border-accent transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100"
                       >

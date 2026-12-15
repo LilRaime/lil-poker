@@ -75,7 +75,14 @@ export const pokerApi = {
     return fetchJson<RoomInfo[]>("/api/rooms");
   },
 
-  async createRoom(name: string, smallBlind: number, bigBlind: number, blindEscalationMins?: number, startingChips?: number): Promise<RoomInfo> {
+  async createRoom(
+    name: string,
+    smallBlind: number,
+    bigBlind: number,
+    blindEscalationMins?: number,
+    startingChips?: number,
+    password?: string
+  ): Promise<RoomInfo> {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let roomId = "";
     for (let i = 0; i < 6; i++) {
@@ -87,7 +94,16 @@ export const pokerApi = {
       big_blind: bigBlind,
       blind_escalation_mins: blindEscalationMins,
       starting_chips: startingChips,
+      password: password || undefined,
     });
+  },
+
+  async getRoomAccess(roomId: string): Promise<{ name: string; has_password: boolean; unlocked: boolean }> {
+    return fetchJson(roomUrl("/api/game/access", roomId));
+  },
+
+  async unlockRoom(roomId: string, password: string): Promise<void> {
+    await fetchJson(roomUrl("/api/game/unlock", roomId), "POST", { password });
   },
 
   async joinTable(uuid: string, roomId: string, seat: number = -1): Promise<JoinTableResponse> {
