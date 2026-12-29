@@ -48,4 +48,34 @@ func TestRoomPasswordAccess(t *testing.T) {
 	if pub.HasPassword() || !pub.CanAccess("anyone", "anyone") {
 		t.Error("public room must be open")
 	}
+
+	r.GrantAccess("observer")
+	newHash, err := room.HashRoomPassword("rotated")
+	if err != nil {
+		t.Fatalf("hash rotated: %v", err)
+	}
+	r.SetPasswordHash(newHash, []string{"seated-player"})
+	if r.CheckPassword("secret") {
+		t.Error("old password should no longer match after rotation")
+	}
+	if !r.CheckPassword("rotated") {
+		t.Error("new password should match after rotation")
+	}
+	if !r.CanAccess("creator", "creator") {
+		t.Error("creator must retain access after password rotation")
+	}
+	if !r.CanAccess("seated-player", "seated-player") {
+		t.Error("seated player must retain access after password rotation")
+	}
+	if r.CanAccess("observer", "observer") {
+		t.Error("non-seated unlocked observer must lose access after password rotation")
+	}
+	if r.CanAccess("guest", "guest") {
+		t.Error("non-seated unlocked guest must lose access after password rotation")
+	}
+
+	r.SetPasswordHash("", nil)
+	if r.HasPassword() || !r.CanAccess("anyone", "anyone") {
+		t.Error("clearing password must reopen room")
+	}
 }

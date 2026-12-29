@@ -24,6 +24,16 @@ services:
       - "6379:6379"
     restart: unless-stopped
 
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
+    container_name: lil-poker-docker-proxy
+    environment:
+      - CONTAINERS=1
+      - POST=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
   api:
     build: ./backend
     container_name: lil-poker-api
@@ -42,13 +52,14 @@ services:
       - REDIS_ADDR=redis:6379
       - COOKIE_SECRET=${COOKIE_SECRET:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      - DOCKER_API_URL=http://docker-proxy:2375
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_started
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      docker-proxy:
+        condition: service_started
     restart: unless-stopped
 
   frontend:

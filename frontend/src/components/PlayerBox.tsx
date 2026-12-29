@@ -3,6 +3,7 @@ import { PlayerStatus } from "../types";
 import Card from "./Card";
 import { IconX } from "./Icons";
 import { getPlayerColor } from "../utils/playerColors";
+import { DisplayUnit, formatAmount } from "../utils/formatChips";
 
 interface PlayerBoxProps {
   player: PlayerStatus;
@@ -21,6 +22,9 @@ interface PlayerBoxProps {
   onKick?: (uuid: string) => void;
   currentUserId?: string;
   isWinner?: boolean;
+  bigBlind?: number;
+  displayUnit?: DisplayUnit;
+  onToggleDisplayUnit?: () => void;
 }
 
 const scalePx = (base: number, min: number, scale: number): string | undefined => {
@@ -34,7 +38,7 @@ const getLayoutConfig = (positionIndex: number) => {
       return {
         cards: "absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 flex space-x-1 z-20",
         handRank: "absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap text-center",
-        bet: "absolute bottom-[calc(100%+92px)] left-1/2 -translate-x-1/2 z-30",
+        bet: "absolute bottom-[calc(100%+86px)] left-1/2 -translate-x-1/2 z-30",
         tooltip: "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 z-30",
         reaction: "absolute -bottom-14 left-1/2 -translate-x-1/2 bg-surface border border-rim-strong rounded-xl px-3 py-1 text-base shadow-xl z-30 reaction-bubble-top",
       };
@@ -115,6 +119,9 @@ const PlayerBoxComponent = function PlayerBox({
   onKick,
   currentUserId,
   isWinner = false,
+  bigBlind = 0,
+  displayUnit = "chips",
+  onToggleDisplayUnit,
 }: PlayerBoxProps) {
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [totalTime, setTotalTime] = useState<number>(20);
@@ -268,7 +275,7 @@ const PlayerBoxComponent = function PlayerBox({
         <div className="flex justify-between items-center text-xs">
           <span className="text-ink-muted">Max Pot</span>
           <span className="text-ink font-mono tabular-nums">
-            {player.biggest_pot_won.toLocaleString()}
+            {formatAmount(player.biggest_pot_won, bigBlind, displayUnit)}
           </span>
         </div>
       </div>
@@ -362,9 +369,16 @@ const PlayerBoxComponent = function PlayerBox({
             </span>
             <span
               style={styles.chips}
-              className="font-mono text-xs sm:text-[13px] font-semibold text-accent tabular-nums"
+              onClick={(e) => {
+                if (onToggleDisplayUnit) {
+                  e.stopPropagation();
+                  onToggleDisplayUnit();
+                }
+              }}
+              title="Toggle Chips / BB"
+              className="font-mono text-xs sm:text-[13px] font-semibold text-accent tabular-nums cursor-pointer hover:underline"
             >
-              {player.chips.toLocaleString()}
+              {formatAmount(player.chips, bigBlind, displayUnit)}
             </span>
           </div>
         ) : (
@@ -384,7 +398,7 @@ const PlayerBoxComponent = function PlayerBox({
               style={styles.chips}
               className="font-mono text-[11px] sm:text-xs font-medium mt-0.5 text-ink-muted tabular-nums whitespace-nowrap"
             >
-              {player.chips.toLocaleString()}
+              {formatAmount(player.chips, bigBlind, displayUnit)}
             </div>
           </>
         )}
@@ -473,10 +487,10 @@ const PlayerBoxComponent = function PlayerBox({
         <div className={cfg.bet}>
           <div
             style={styles.betLabel}
-            className="bg-surface/95 border border-rim-strong text-ink font-mono font-medium text-xs px-2.5 py-0.5 rounded-full flex items-center gap-1.5 shadow-md animate-bet-pop tabular-nums"
+            className="bg-surface/95 border border-rim-strong text-ink font-mono font-medium text-xs px-2.5 py-0.5 rounded-full flex items-center gap-1.5 shadow-md animate-bet-pop tabular-nums whitespace-nowrap"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
-            <span>{player.bet.toLocaleString()}</span>
+            <span>{formatAmount(player.bet, bigBlind, displayUnit)}</span>
           </div>
         </div>
       )}

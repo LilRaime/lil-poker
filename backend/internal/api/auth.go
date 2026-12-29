@@ -95,11 +95,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	resp := map[string]interface{}{
 		"uuid":     user.UUID,
 		"username": user.Username,
 		"chips":    user.Chips,
-	})
+		"is_guest": user.IsGuest,
+	}
+	if activeRoom, ok := s.rm.FindPlayerRoom(user.UUID); ok {
+		resp["active_room"] = activeRoom
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +179,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"uuid":     user.UUID,
 		"username": user.Username,
 		"chips":    user.Chips,
+		"is_guest": false,
 	})
 }
 
@@ -206,11 +212,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	s.setSessionCookie(w, r, user.UUID)
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	resp := map[string]interface{}{
 		"uuid":     user.UUID,
 		"username": user.Username,
 		"chips":    user.Chips,
-	})
+		"is_guest": user.IsGuest,
+	}
+	if activeRoom, ok := s.rm.FindPlayerRoom(user.UUID); ok {
+		resp["active_room"] = activeRoom
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +258,9 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, "room not found")
 				return
 			}
+			if s.denyRoomAccess(w, r2, user) {
+				return
+			}
 
 			r2.Sg.Lock()
 			g := r2.Sg.GetGame()
@@ -264,6 +278,12 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			if g.Phase != game.PhaseWaiting && !player.Folded {
+				r2.Sg.Unlock()
+				writeError(w, http.StatusBadRequest, "cannot rebuy during an active hand")
+				return
+			}
+
 			if player.Chips > 0 {
 				r2.Sg.Unlock()
 				writeError(w, http.StatusBadRequest, "rebuy is only allowed when you have 0 chips")
@@ -277,6 +297,7 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 			}
 
 			player.RebuysRemaining--
+			rebuysRemaining := player.RebuysRemaining
 			rebuyAmount := r2.StartingChips
 			if rebuyAmount <= 0 {
 				rebuyAmount = 10000
@@ -284,10 +305,12 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 
 			player.Chips = rebuyAmount
 			player.SittingOut = false
+			g.ClearElimination(player.ID)
 			r2.Sg.Unlock()
+			r2.Touch()
 
 			if r2.StartingChips == 0 {
-				_ = s.updateUserChipsAndRebuys(user.UUID, rebuyAmount, player.RebuysRemaining)
+				_ = s.updateUserChipsAndRebuys(user.UUID, rebuyAmount, rebuysRemaining)
 			}
 
 			s.broadcast(r2)
@@ -296,7 +319,7 @@ func (s *Server) handleRebuy(w http.ResponseWriter, r *http.Request) {
 				"uuid":             user.UUID,
 				"username":         user.Username,
 				"chips":            rebuyAmount,
-				"rebuys_remaining": player.RebuysRemaining,
+				"rebuys_remaining": rebuysRemaining,
 			})
 			return
 		}
@@ -442,4 +465,79 @@ func (s *Server) handleGuestResume(w http.ResponseWriter, r *http.Request) {
 		"chips":    user.Chips,
 		"is_guest": true,
 	})
+}
+
+func (s *Server) handleGuestUpgrade(w http.ResponseWriter, r *http.Request) {
+	s.RequireAuth(func(w http.ResponseWriter, r *http.Request, user *store.User) {
+		if user == nil {
+			writeError(w, http.StatusUnauthorized, "must be logged in")
+			return
+		}
+		if !user.IsGuest {
+			writeError(w, http.StatusBadRequest, "account is already registered")
+			return
+		}
+
+		var req UpgradeGuestRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+
+		username := strings.TrimSpace(req.Username)
+		if username == "" {
+			username = user.Username
+		}
+		if len(username) < 3 {
+			writeError(w, http.StatusBadRequest, "username must be at least 3 characters")
+			return
+		}
+		if len(username) > 20 {
+			writeError(w, http.StatusBadRequest, "username must be at most 20 characters")
+			return
+		}
+		if len(req.Password) < 4 || len(req.Password) > 72 {
+			writeError(w, http.StatusBadRequest, "password must be 4-72 characters")
+			return
+		}
+
+		if username != user.Username {
+			existing, err := store.GetUserByUsername(s.db, username)
+			if err != nil {
+				slog.Error("GetUserByUsername failed", "handler", "handleGuestUpgrade", "username", username, "err", err)
+				writeError(w, http.StatusInternalServerError, "database error")
+				return
+			}
+			if existing != nil {
+				writeError(w, http.StatusBadRequest, "username is already taken")
+				return
+			}
+		}
+
+		passwordHash, err := hashPassword(req.Password)
+		if err != nil {
+			slog.Error("hashPassword failed", "handler", "handleGuestUpgrade", "err", err)
+			writeError(w, http.StatusInternalServerError, "failed to hash password")
+			return
+		}
+
+		updated, err := store.UpgradeGuestUser(s.db, user.UUID, username, passwordHash)
+		if err != nil {
+			slog.Error("UpgradeGuestUser failed", "handler", "handleGuestUpgrade", "err", err)
+			writeError(w, http.StatusInternalServerError, "failed to upgrade guest account")
+			return
+		}
+		if updated == nil {
+			writeError(w, http.StatusBadRequest, "account is already registered")
+			return
+		}
+
+		s.cacheSet(updated.UUID, updated)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"uuid":     updated.UUID,
+			"username": updated.Username,
+			"chips":    updated.Chips,
+			"is_guest": false,
+		})
+	})(w, r)
 }

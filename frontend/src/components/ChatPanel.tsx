@@ -9,10 +9,13 @@ function formatTime(timestamp: number): string {
   return `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;
 }
 
+const QUICK_REACTIONS = ["👍", "🔥", "😂", "😮", "👏"];
+
 interface ChatPanelProps {
   chatMessages: ChatMessage[];
   playerId: string;
   onSendMessage: (text: string) => void;
+  onSendReaction?: (emoji: string) => void;
   handHistory?: HandHistoryEntry[];
   observers?: string[];
   onClose?: () => void;
@@ -22,6 +25,7 @@ export default function ChatPanel({
   chatMessages,
   playerId,
   onSendMessage,
+  onSendReaction,
   handHistory = [],
   observers = [],
   onClose,
@@ -271,6 +275,22 @@ export default function ChatPanel({
               );
             })
           )}
+        </div>
+      )}
+
+      {onSendReaction && (
+        <div className="bg-subtle px-2.5 pt-2 flex items-center justify-between gap-1 border-t border-rim">
+          {QUICK_REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => onSendReaction(emoji)}
+              className="flex-1 py-1 rounded-lg bg-surface hover:bg-elevated border border-rim text-sm transition-colors active:scale-95"
+              title={`React ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
         </div>
       )}
 

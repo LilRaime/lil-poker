@@ -23,7 +23,7 @@ const (
 func (r Rank) String() string {
 	return [...]string{
 		"High Card", "Pair", "Two Pair", "Three of a Kind",
-		"Straight", "Flush", "Full House", "Square of a Kind",
+		"Straight", "Flush", "Full House", "Four of a Kind",
 		"Straight Flush", "Royal Flush",
 	}[r]
 }
@@ -76,11 +76,7 @@ func compareEvalResult(r1, r2 evalResult) int {
 	return 0
 }
 
-func Evaluate(cards []card.Card) Result {
-	if len(cards) < 5 {
-		return Result{Rank: HighCard, Cards: cards}
-	}
-
+func evaluateBest(cards []card.Card) evalResult {
 	best := evalResult{rank: -1}
 	var temp [5]card.Card
 
@@ -96,7 +92,9 @@ func Evaluate(cards []card.Card) Result {
 				best = r
 			}
 		}
-	} else if len(cards) == 6 {
+		return best
+	}
+	if len(cards) == 6 {
 		for _, indices := range comboIndices6 {
 			temp[0] = cards[indices[0]]
 			temp[1] = cards[indices[1]]
@@ -108,14 +106,22 @@ func Evaluate(cards []card.Card) Result {
 				best = r
 			}
 		}
-	} else {
-		temp[0] = cards[0]
-		temp[1] = cards[1]
-		temp[2] = cards[2]
-		temp[3] = cards[3]
-		temp[4] = cards[4]
-		best = evaluate5Array(temp)
+		return best
 	}
+	temp[0] = cards[0]
+	temp[1] = cards[1]
+	temp[2] = cards[2]
+	temp[3] = cards[3]
+	temp[4] = cards[4]
+	return evaluate5Array(temp)
+}
+
+func Evaluate(cards []card.Card) Result {
+	if len(cards) < 5 {
+		return Result{Rank: HighCard, Cards: cards}
+	}
+
+	best := evaluateBest(cards)
 
 	resCards := make([]card.Card, 5)
 	copy(resCards, best.cards[:])

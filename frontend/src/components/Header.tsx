@@ -2,20 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { GameStateResponse, PlayerStatus } from "../types";
 import { ConnectionState } from "../hooks/usePokerSocket";
 import { FeltTheme } from "../hooks/useTheme";
+import { DisplayUnit, formatAmount } from "../utils/formatChips";
 import {
   IconArrowLeft,
   IconChart,
   IconCheck,
   IconCopy,
   IconEye,
+  IconLink,
+  IconLock,
   IconLogOut,
   IconMessage,
   IconSliders,
+  IconUserPlus,
 } from "./Icons";
 
 interface HeaderProps {
   gameState: GameStateResponse | null;
   isAuthenticated: boolean;
+  isGuest: boolean;
+  isCreator: boolean;
+  currentUserId: string;
   playerName: string;
   hero: PlayerStatus | undefined;
   connectionState: ConnectionState;
@@ -29,6 +36,12 @@ interface HeaderProps {
   feltTheme: FeltTheme;
   onSelectFeltTheme: (theme: FeltTheme) => void;
   onOpenDashboard: () => void;
+  onOpenUpgradeGuest: () => void;
+  onSetRoomPassword: (password: string) => Promise<boolean>;
+  onTransferHost: (targetUuid: string) => Promise<void>;
+  onCloseRoom: () => void;
+  displayUnit?: DisplayUnit;
+  onToggleDisplayUnit?: () => void;
   chatOpen: boolean;
   onToggleChat: () => void;
   unreadChatCount: number;
@@ -44,6 +57,9 @@ const FELT_OPTIONS: Array<{ id: FeltTheme; label: string; dotClass: string }> = 
 export default function Header({
   gameState,
   isAuthenticated,
+  isGuest,
+  isCreator,
+  currentUserId,
   playerName,
   hero,
   connectionState,
@@ -57,6 +73,12 @@ export default function Header({
   feltTheme,
   onSelectFeltTheme,
   onOpenDashboard,
+  onOpenUpgradeGuest,
+  onSetRoomPassword,
+  onTransferHost,
+  onCloseRoom,
+  displayUnit = "chips",
+  onToggleDisplayUnit,
   chatOpen,
   onToggleChat,
   unreadChatCount,
@@ -65,6 +87,11 @@ export default function Header({
   const [turnSecsLeft, setTurnSecsLeft] = useState<number>(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copiedRoom, setCopiedRoom] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [transferTarget, setTransferTarget] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -128,10 +155,10 @@ export default function Header({
 
   const displayTimeUntilRaise = !blindsRaiseDeadline || phase === "Waiting" ? null : timeUntilRaise;
 
-  const activePlayer = gameState?.players.find((p) =>
-    gameState.active_player_id
+  const activePlayer = (gameState?.players ?? []).find((p) =>
+    gameState?.active_player_id
       ? p.id === gameState.active_player_id
-      : gameState.players[gameState.active_idx]?.id === p.id
+      : gameState?.players?.[gameState.active_idx]?.id === p.id
   );
   const isHeroTurn = Boolean(
     hero && gameState && gameState.phase !== "Waiting" && activePlayer?.id === hero.id
@@ -144,6 +171,45 @@ export default function Header({
       setCopiedRoom(true);
       setTimeout(() => setCopiedRoom(false), 1500);
     });
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!currentRoomId) return;
+    const url = `${window.location.origin}/?room=${encodeURIComponent(currentRoomId)}`;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1500);
+    });
+  };
+
+  const handleSavePassword = async (password: string) => {
+    if (pwBusy) return;
+    setPwBusy(true);
+    try {
+      const ok = await onSetRoomPassword(password);
+      if (ok) setNewPassword("");
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const transferCandidates = (gameState?.players ?? []).filter(
+    (p) => p.id !== currentUserId && !/^(cfr_bot_|ppo_bot_)/i.test(p.name)
+  );
+  const selectedTransferId = transferCandidates.some((p) => p.id === transferTarget)
+    ? transferTarget
+    : transferCandidates[0]?.id ?? "";
+
+  const handleTransferClick = async () => {
+    if (!selectedTransferId || transferBusy) return;
+    setTransferBusy(true);
+    try {
+      await onTransferHost(selectedTransferId);
+      setTransferTarget("");
+      setSettingsOpen(false);
+    } finally {
+      setTransferBusy(false);
+    }
   };
 
   return (
@@ -173,19 +239,34 @@ export default function Header({
           />
 
           {currentRoomId && (
-            <button
-              type="button"
-              onClick={handleCopyRoom}
-              className="flex items-center gap-1.5 font-mono text-xs sm:text-[13px] text-ink hover:text-accent transition-colors truncate"
-              title="Copy room code"
-            >
-              <span>#{currentRoomId}</span>
-              {copiedRoom ? (
-                <IconCheck className="w-3.5 h-3.5 text-accent flex-shrink-0" />
-              ) : (
-                <IconCopy className="w-3 h-3 text-ink-dim flex-shrink-0" />
-              )}
-            </button>
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={handleCopyRoom}
+                className="flex items-center gap-1.5 font-mono text-xs sm:text-[13px] text-ink hover:text-accent transition-colors truncate"
+                title="Copy room code"
+              >
+                {gameState?.has_password && <IconLock className="w-3.5 h-3.5 text-accent flex-shrink-0" />}
+                <span>#{currentRoomId}</span>
+                {copiedRoom ? (
+                  <IconCheck className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+                ) : (
+                  <IconCopy className="w-3 h-3 text-ink-dim flex-shrink-0" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyInviteLink}
+                className="w-6 h-6 rounded-md hover:bg-surface flex items-center justify-center text-ink-dim hover:text-accent transition-colors flex-shrink-0"
+                title="Copy invite link"
+              >
+                {copiedLink ? (
+                  <IconCheck className="w-3.5 h-3.5 text-accent" />
+                ) : (
+                  <IconLink className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           )}
 
           {gameState && (
@@ -194,6 +275,16 @@ export default function Header({
               <span className="text-ink tabular-nums">
                 NL Hold&apos;em {gameState.small_blind}/{gameState.big_blind}
               </span>
+              {gameState.ante_mode && gameState.ante_mode !== "none" && (gameState.ante ?? 0) > 0 && (
+                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300 tabular-nums">
+                  {gameState.ante_mode === "bba" ? `BBA ${gameState.ante}` : `Ante ${gameState.ante}`}
+                </span>
+              )}
+              {gameState.run_it_twice_enabled && (
+                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-accent/30 bg-accent/10 text-accent">
+                  RIT
+                </span>
+              )}
               {displayTimeUntilRaise && gameState.next_small_blind !== undefined && (
                 <span className="text-[11px] text-ink-dim tabular-nums">
                   ({displayTimeUntilRaise} →{" "}
@@ -234,6 +325,30 @@ export default function Header({
                 </>
               )}
             </div>
+          )}
+
+          {currentRoomId && onToggleDisplayUnit && (
+            <button
+              type="button"
+              onClick={onToggleDisplayUnit}
+              className="hidden sm:flex h-8 rounded-lg border border-rim bg-surface hover:border-rim-strong overflow-hidden font-mono text-[11px] transition-colors"
+              title="Toggle Chips / BB display"
+            >
+              <span
+                className={`px-2 h-full flex items-center ${
+                  displayUnit === "chips" ? "bg-elevated text-accent font-semibold" : "text-ink-muted"
+                }`}
+              >
+                Chips
+              </span>
+              <span
+                className={`px-2 h-full flex items-center border-l border-rim ${
+                  displayUnit === "bb" ? "bg-elevated text-accent font-semibold" : "text-ink-muted"
+                }`}
+              >
+                BB
+              </span>
+            </button>
           )}
 
           <button
@@ -287,7 +402,8 @@ export default function Header({
                   <div className="text-xs font-semibold text-ink truncate">{playerName}</div>
                   {hero && (
                     <div className="font-mono text-[11px] text-accent tabular-nums flex-shrink-0">
-                      {hero.chips.toLocaleString()} chips
+                      {formatAmount(hero.chips, gameState?.big_blind ?? 0, displayUnit)}
+                      {displayUnit === "chips" ? " chips" : ""}
                     </div>
                   )}
                 </div>
@@ -352,6 +468,92 @@ export default function Header({
                         Stand Up
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {isCreator && currentRoomId && (
+                  <div className="space-y-1.5 border-t border-rim pt-2.5">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-ink-dim">
+                      Host Controls
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder={gameState?.has_password ? "New password" : "Set password"}
+                        maxLength={72}
+                        autoComplete="new-password"
+                        className="flex-1 min-w-0 bg-subtle border border-rim rounded-lg px-2 py-1 text-xs text-ink placeholder-ink-dim focus:outline-none focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        disabled={pwBusy || !newPassword}
+                        onClick={() => handleSavePassword(newPassword)}
+                        className="px-2.5 py-1 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/40 text-accent text-xs font-medium disabled:opacity-40 transition-colors"
+                      >
+                        Set
+                      </button>
+                    </div>
+                    {gameState?.has_password && (
+                      <button
+                        type="button"
+                        disabled={pwBusy}
+                        onClick={() => handleSavePassword("")}
+                        className="w-full py-1 px-2 rounded-lg text-[11px] font-medium bg-subtle hover:bg-elevated border border-rim text-ink-muted hover:text-ink disabled:opacity-40 transition-colors"
+                      >
+                        Remove Password
+                      </button>
+                    )}
+                    {transferCandidates.length > 0 && (
+                      <div className="flex gap-1.5">
+                        <select
+                          value={selectedTransferId}
+                          onChange={(e) => setTransferTarget(e.target.value)}
+                          className="flex-1 min-w-0 bg-subtle border border-rim rounded-lg px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent"
+                        >
+                          {transferCandidates.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={transferBusy || !selectedTransferId}
+                          onClick={handleTransferClick}
+                          className="px-2.5 py-1 rounded-lg bg-subtle hover:bg-elevated border border-rim-strong text-ink text-xs font-medium disabled:opacity-40 transition-colors"
+                        >
+                          Transfer
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseRoom();
+                        setSettingsOpen(false);
+                      }}
+                      className="w-full py-1.5 px-2.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 transition-colors"
+                    >
+                      Close Room
+                    </button>
+                  </div>
+                )}
+
+                {isGuest && (
+                  <div className="border-t border-rim pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenUpgradeGuest();
+                        setSettingsOpen(false);
+                      }}
+                      className="w-full py-1.5 px-2.5 rounded-lg text-xs font-medium bg-accent/10 hover:bg-accent/20 border border-accent/40 text-accent flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <IconUserPlus className="w-3.5 h-3.5" />
+                      <span>Save Guest Account</span>
+                    </button>
                   </div>
                 )}
 

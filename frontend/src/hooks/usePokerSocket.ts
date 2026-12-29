@@ -25,6 +25,7 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
     }
 
     let active = true;
+    let terminated = false;
     let socket: WebSocket | null = null;
     let reconnectTimeoutId: ReturnType<typeof setTimeout> | null = null;
     let currentDelay = 1000;
@@ -51,6 +52,20 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
         if (!active) return;
         try {
           const state = JSON.parse(event.data) as GameStateResponse;
+          if (state.phase === "Collision") {
+            terminated = true;
+            setErrorMessage("collision");
+            socket?.close(1000);
+            return;
+          }
+          state.players = state.players ?? [];
+          state.board = state.board ?? [];
+          if (state.phase === "Closed") {
+            terminated = true;
+            setGameState(state);
+            socket?.close(1000);
+            return;
+          }
           setGameState(state);
         } catch (err) {
           console.error("Error parsing WebSocket message:", err);
@@ -69,7 +84,7 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
         setConnectionState("disconnected");
 
         const isIntentional = e.code === 1000 || e.code >= 4000;
-        if (!isIntentional) {
+        if (!terminated && !isIntentional) {
           pokerApi.listRooms()
             .then((rooms) => {
               if (!active) return;
@@ -121,6 +136,12 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
     }
   }, []);
 
+  const sendReaction = useCallback((text: string) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "reaction", text }));
+    }
+  }, []);
+
   return {
     gameState,
     setGameState,
@@ -128,5 +149,6 @@ export function usePokerSocket(playerId: string, roomId: string, onRoomNotFound?
     setErrorMessage,
     connectionState,
     sendMessage,
+    sendReaction,
   };
 }

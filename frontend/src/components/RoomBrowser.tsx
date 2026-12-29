@@ -11,6 +11,7 @@ import {
   IconPlus,
   IconSpade,
   IconTrophy,
+  IconUserPlus,
   IconUsers,
 } from "./Icons";
 
@@ -18,20 +19,27 @@ interface RoomBrowserProps {
   playerId: string;
   playerName: string;
   playerChips: number;
+  isGuest: boolean;
+  activeRoom?: RoomInfo | null;
   onJoinRoom: (roomId: string, creatorId?: string) => void;
   onLogout: () => void;
   onOpenDashboard: () => void;
+  onOpenUpgradeGuest: () => void;
 }
 
 export default function RoomBrowser({
   playerId,
   playerName,
   playerChips,
+  isGuest,
+  activeRoom,
   onJoinRoom,
   onLogout,
   onOpenDashboard,
+  onOpenUpgradeGuest,
 }: RoomBrowserProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
+  const [liveActiveRoom, setLiveActiveRoom] = useState<RoomInfo | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -43,6 +51,12 @@ export default function RoomBrowser({
   const [blindEscalationMins, setBlindEscalationMins] = useState(5);
   const [chipMode, setChipMode] = useState<"tournament" | "persistent">("tournament");
   const [startingChips, setStartingChips] = useState(10000);
+  const [maxPlayers, setMaxPlayers] = useState(8);
+  const [turnTimeoutSecs, setTurnTimeoutSecs] = useState(20);
+  const [maxRebuys, setMaxRebuys] = useState(3);
+  const [anteMode, setAnteMode] = useState<"none" | "classic" | "bba">("none");
+  const [anteAmount, setAnteAmount] = useState(0);
+  const [runItTwice, setRunItTwice] = useState(false);
   const [roomPassword, setRoomPassword] = useState("");
 
   const [passwordPrompt, setPasswordPrompt] = useState<{ id: string; name: string; creatorId?: string } | null>(null);
@@ -54,8 +68,14 @@ export default function RoomBrowser({
 
   const fetchRooms = useCallback(async () => {
     try {
-      const data = await pokerApi.listRooms();
+      const [data, activeRes] = await Promise.all([
+        pokerApi.listRooms(),
+        pokerApi.getActiveRoom().catch(() => null),
+      ]);
       setRooms(data);
+      if (activeRes) {
+        setLiveActiveRoom(activeRes.active_room ?? null);
+      }
     } catch {
     } finally {
       setLoading(false);
@@ -64,11 +84,16 @@ export default function RoomBrowser({
 
   useEffect(() => {
     let ignore = false;
-    pokerApi
-      .listRooms()
-      .then((data) => {
+    Promise.all([
+      pokerApi.listRooms(),
+      pokerApi.getActiveRoom().catch(() => null),
+    ])
+      .then(([data, activeRes]) => {
         if (!ignore) {
           setRooms(data);
+          if (activeRes) {
+            setLiveActiveRoom(activeRes.active_room ?? null);
+          }
           setLoading(false);
         }
       })
@@ -82,6 +107,8 @@ export default function RoomBrowser({
       clearInterval(interval);
     };
   }, [fetchRooms]);
+
+  const effectiveActiveRoom = liveActiveRoom !== undefined ? liveActiveRoom : activeRoom ?? null;
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,7 +130,13 @@ export default function RoomBrowser({
         bigBlind,
         blindEscalationMins,
         chipMode === "tournament" ? startingChips : 0,
-        roomPassword
+        roomPassword,
+        maxPlayers,
+        turnTimeoutSecs,
+        maxRebuys,
+        anteMode === "none" ? 0 : anteAmount > 0 ? anteAmount : anteMode === "bba" ? bigBlind : Math.max(1, Math.floor(bigBlind / 10)),
+        anteMode,
+        runItTwice
       );
       onJoinRoom(room.id, room.creator_id);
     } catch (err: any) {
@@ -176,6 +209,18 @@ export default function RoomBrowser({
             </div>
           </div>
 
+          {isGuest && (
+            <button
+              type="button"
+              onClick={onOpenUpgradeGuest}
+              className="h-8 px-2.5 rounded-lg bg-accent/10 hover:bg-accent/20 border border-accent/40 text-accent text-xs font-medium flex items-center gap-1.5 transition-colors"
+              title="Convert Guest to Account"
+            >
+              <IconUserPlus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Save Account</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenDashboard}
@@ -199,6 +244,26 @@ export default function RoomBrowser({
       </div>
 
       <div className="w-full max-w-3xl space-y-4">
+        {effectiveActiveRoom && (
+          <div className="bg-accent/10 border border-accent/45 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 animate-fade-in">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-ink truncate">
+                Seated at {effectiveActiveRoom.name}
+              </div>
+              <div className="font-mono text-[11px] text-ink-muted mt-0.5">
+                #{effectiveActiveRoom.id} · {effectiveActiveRoom.small_blind}/{effectiveActiveRoom.big_blind} · {effectiveActiveRoom.phase}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onJoinRoom(effectiveActiveRoom.id, effectiveActiveRoom.creator_id)}
+              className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink font-semibold text-xs transition-colors flex-shrink-0"
+            >
+              Return to Table
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <button
             type="button"
@@ -393,6 +458,123 @@ export default function RoomBrowser({
                 </div>
               )}
 
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                    Max Players
+                  </label>
+                  <select
+                    value={maxPlayers}
+                    onChange={(e) => setMaxPlayers(Number(e.target.value))}
+                    className="w-full bg-subtle border border-rim rounded-xl px-3 py-2.5 font-mono text-sm text-ink focus:outline-none focus:border-accent transition-colors"
+                  >
+                    {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                      <option key={n} value={n}>
+                        {n} Seats
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                    Turn Timer
+                  </label>
+                  <select
+                    value={turnTimeoutSecs}
+                    onChange={(e) => setTurnTimeoutSecs(Number(e.target.value))}
+                    className="w-full bg-subtle border border-rim rounded-xl px-3 py-2.5 font-mono text-sm text-ink focus:outline-none focus:border-accent transition-colors"
+                  >
+                    <option value={10}>10s</option>
+                    <option value={20}>20s</option>
+                    <option value={30}>30s</option>
+                    <option value={60}>60s</option>
+                    <option value={120}>120s</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                    Max Rebuys
+                  </label>
+                  <input
+                    type="number"
+                    value={maxRebuys}
+                    min={1}
+                    max={10}
+                    onChange={(e) => setMaxRebuys(Math.min(10, Math.max(1, Number(e.target.value) || 1)))}
+                    className="w-full bg-subtle border border-rim rounded-xl px-3 py-2.5 font-mono text-sm text-ink focus:outline-none focus:border-accent transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                    Ante Mode
+                  </label>
+                  <select
+                    value={anteMode}
+                    onChange={(e) => {
+                      const next = e.target.value as "none" | "classic" | "bba";
+                      setAnteMode(next);
+                      if (next === "bba") {
+                        setAnteAmount(bigBlind);
+                      } else if (next === "classic") {
+                        setAnteAmount(Math.max(1, Math.floor(bigBlind / 10)));
+                      } else {
+                        setAnteAmount(0);
+                      }
+                    }}
+                    className="w-full h-[42px] bg-subtle border border-rim rounded-xl px-3.5 text-sm text-ink focus:outline-none focus:border-accent transition-colors"
+                  >
+                    <option value="none">No Ante</option>
+                    <option value="classic">Classic Ante (All Players)</option>
+                    <option value="bba">Big Blind Ante (BBA)</option>
+                  </select>
+                </div>
+                {anteMode !== "none" ? (
+                  <div>
+                    <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
+                      Ante Amount
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={anteAmount}
+                      onChange={(e) => setAnteAmount(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full h-[42px] bg-subtle border border-rim rounded-xl px-3.5 font-mono text-sm text-ink focus:outline-none focus:border-accent transition-colors"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-end">
+                    <label className="w-full h-[42px] flex items-center justify-between gap-2 bg-subtle border border-rim rounded-xl px-3.5 cursor-pointer hover:border-rim-strong transition-colors">
+                      <span className="text-sm text-ink truncate">
+                        Run It Twice <span className="text-xs text-ink-dim">(All-in split)</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={runItTwice}
+                        onChange={(e) => setRunItTwice(e.target.checked)}
+                        className="accent-[#19E28C] rounded flex-shrink-0"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {anteMode !== "none" && (
+                <label className="w-full h-[42px] flex items-center justify-between gap-2 bg-subtle border border-rim rounded-xl px-3.5 cursor-pointer hover:border-rim-strong transition-colors">
+                  <span className="text-sm text-ink truncate">
+                    Run It Twice <span className="text-xs text-ink-dim">(All-in board split)</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={runItTwice}
+                    onChange={(e) => setRunItTwice(e.target.checked)}
+                    className="accent-[#19E28C] rounded flex-shrink-0"
+                  />
+                </label>
+              )}
+
               <div>
                 <label className="font-mono text-[10px] uppercase tracking-wider text-ink-dim block mb-1.5">
                   Room Password <span className="normal-case tracking-normal">(optional)</span>
@@ -496,6 +678,16 @@ export default function RoomBrowser({
                         <span className="tabular-nums">
                           {room.small_blind}/{room.big_blind}
                         </span>
+                        {room.ante_mode && room.ante_mode !== "none" && (room.ante ?? 0) > 0 && (
+                          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300 tabular-nums">
+                            {room.ante_mode === "bba" ? `BBA ${room.ante}` : `Ante ${room.ante}`}
+                          </span>
+                        )}
+                        {room.run_it_twice && (
+                          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-accent/30 bg-accent/10 text-accent">
+                            RIT
+                          </span>
+                        )}
                         <span>·</span>
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           <IconUsers className="w-3 h-3" />

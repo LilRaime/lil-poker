@@ -128,3 +128,24 @@ func TestPeriodCutoffAndHelpers(t *testing.T) {
 		t.Errorf("expected pct(1,0)=0, got %v", got)
 	}
 }
+
+func TestNormalizeStartingHand(t *testing.T) {
+	cases := []struct {
+		cards []string
+		want  string
+	}{
+		{[]string{"A♠", "A♥"}, "AA"},
+		{[]string{"K♠", "A♠"}, "AKs"},
+		{[]string{"A♥", "10♥"}, "ATs"},
+		{[]string{"9♣", "K♦"}, "K9o"},
+		{[]string{"Td", "Jc"}, "JTo"},
+		{[]string{"2s", "2c"}, "22"},
+		{[]string{"As"}, ""},
+		{[]string{"XX", "YY"}, ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeStartingHand(tc.cards); got != tc.want {
+			t.Errorf("NormalizeStartingHand(%v) = %q, want %q", tc.cards, got, tc.want)
+		}
+	}
+}

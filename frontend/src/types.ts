@@ -11,7 +11,12 @@ export interface RoomInfo {
   creator_id: string;
   blind_escalation_mins?: number;
   starting_chips: number;
+  max_rebuys?: number;
+  turn_timeout_secs?: number;
   has_password?: boolean;
+  ante?: number;
+  ante_mode?: string;
+  run_it_twice?: boolean;
 }
 
 export interface PlayerStatus {
@@ -41,6 +46,7 @@ export interface WinnerStatus {
   hand_rank?: string;
   hand_cards?: Card[];
   amount: number;
+  board?: number;
 }
 
 export interface HandHistoryEntry {
@@ -60,6 +66,23 @@ export interface ChatMessage {
 export interface SubPot {
   amount: number;
   contributors: string[];
+}
+
+export interface TournamentStanding {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  chips: number;
+  hands_played: number;
+  hands_vpip: number;
+  biggest_pot_won: number;
+  is_winner: boolean;
+}
+
+export interface TournamentResult {
+  finished: boolean;
+  hands_played: number;
+  standings: TournamentStanding[];
 }
 
 export interface GameStateResponse {
@@ -82,7 +105,6 @@ export interface GameStateResponse {
   chat_messages?: ChatMessage[];
   next_small_blind?: number;
   next_big_blind?: number;
-  hands_until_raise?: number;
   observer_count: number;
   blinds_raise_deadline: number;
   hand_history?: HandHistoryEntry[];
@@ -90,7 +112,21 @@ export interface GameStateResponse {
   sub_pots?: SubPot[];
   observers?: string[];
   starting_chips: number;
+  max_players?: number;
+  auto_deal?: boolean;
+  auto_deal_deadline?: number;
   has_password?: boolean;
+  rabbit_board?: Card[];
+  can_rabbit_hunt?: boolean;
+  tournament_result?: TournamentResult;
+  ante?: number;
+  ante_mode?: string;
+  run_it_twice_enabled?: boolean;
+  run_it_twice_pending?: boolean;
+  run_it_twice_eligible?: string[];
+  run_it_twice_votes?: Record<string, boolean>;
+  second_board?: Card[];
+  run_it_twice_active?: boolean;
 }
 
 export interface DashboardUser {
@@ -102,6 +138,7 @@ export interface DashboardUser {
 export interface DashboardFilters {
   mode: string;
   period: string;
+  opponent: string;
 }
 
 export interface DashboardSummary {
@@ -111,6 +148,9 @@ export interface DashboardSummary {
   net_chips: number;
   net_bb: number;
   bb_per_100: number;
+  ev_net_chips: number;
+  ev_net_bb: number;
+  ev_bb_per_100: number;
   total_won_chips: number;
   total_invested_chips: number;
   biggest_pot_won: number;
@@ -172,6 +212,10 @@ export interface ProfitCurvePoint {
   cumulative_chips: number;
   net_bb: number;
   cumulative_bb: number;
+  ev_net_chips: number;
+  cumulative_ev_chips: number;
+  ev_net_bb: number;
+  cumulative_ev_bb: number;
 }
 
 export interface DashboardHandEntry {
@@ -192,7 +236,19 @@ export interface DashboardHandEntry {
   won_hand: boolean;
   went_to_showdown: boolean;
   hand_rank: string;
+  hole_cards?: Card[];
   played_at: string;
+}
+
+export interface StartingHandStats {
+  hand: string;
+  hands_played: number;
+  hands_won: number;
+  win_rate_pct: number;
+  vpip_pct: number;
+  net_chips: number;
+  net_bb: number;
+  bb_per_100: number;
 }
 
 export interface DashboardResponse {
@@ -202,6 +258,7 @@ export interface DashboardResponse {
   actions_overall: StreetActionStats;
   streets: DashboardStreets;
   positions: PositionStats[];
+  starting_hands: StartingHandStats[];
   profit_curve: ProfitCurvePoint[];
   recent_hands: DashboardHandEntry[];
 }
@@ -211,4 +268,75 @@ export interface DashboardHandsResponse {
   total: number;
   limit: number;
   offset: number;
+}
+
+export interface HandReplayPlayer {
+  user_id: string;
+  username: string;
+  position: string;
+  hole_cards?: Card[];
+  invested_chips: number;
+  won_chips: number;
+  net_chips: number;
+  net_bb: number;
+  won_hand: boolean;
+  went_to_showdown: boolean;
+  folded_phase: string;
+  hand_rank: string;
+}
+
+export interface HandReplayAction {
+  seq: number;
+  user_id: string;
+  username: string;
+  phase: string;
+  action: string;
+  amount: number;
+  to_call: number;
+  facing_bet: boolean;
+  is_aggressive: boolean;
+  pot_before: number;
+}
+
+export interface HandEquityEntry {
+  equity_pct: number;
+  outs: number;
+}
+
+export interface HandReplayResponse {
+  hand_id: number;
+  room_id: string;
+  hand_num: number;
+  game_mode: string;
+  small_blind: number;
+  big_blind: number;
+  pot_total: number;
+  board: Card[];
+  reached_phase: string;
+  played_at: string;
+  players: HandReplayPlayer[];
+  actions: HandReplayAction[];
+  equities?: Record<string, Record<string, HandEquityEntry>>;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  uuid: string;
+  username: string;
+  is_guest: boolean;
+  chips: number;
+  hands_played: number;
+  hands_won: number;
+  win_rate_pct: number;
+  net_chips: number;
+  net_bb: number;
+  bb_per_100: number;
+}
+
+export interface LeaderboardResponse {
+  sort: string;
+  mode: string;
+  period: string;
+  opponent: string;
+  entries: LeaderboardEntry[];
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -31,10 +30,12 @@ type Server struct {
 	cookieSecret   []byte
 	janitorDone    chan struct{}
 	bypassAuth     bool
-	turnTimeout    time.Duration
-	allowedOrigins []string
-	serverID       string
-	bots           *botTracker
+	turnTimeout       time.Duration
+	autoDealDelay     time.Duration
+	hostTransferDelay time.Duration
+	allowedOrigins    []string
+	serverID          string
+	bots              *botTracker
 }
 
 func NewServer(db *sql.DB, cfg config.Config) *Server {
@@ -42,6 +43,7 @@ func NewServer(db *sql.DB, cfg config.Config) *Server {
 	if cfg.CookieSecret != "" {
 		secretBytes = []byte(cfg.CookieSecret)
 	} else {
+		slog.Warn("COOKIE_SECRET is not set; using ephemeral secret that invalidates sessions on restart")
 		secretBytes = make([]byte, 32)
 		_, _ = rand.Read(secretBytes)
 	}
@@ -60,37 +62,28 @@ func NewServer(db *sql.DB, cfg config.Config) *Server {
 	})
 
 	s := &Server{
-		rm: room.NewRoomManager(serverID, rdb),
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool {
-				origin := r.Header.Get("Origin")
-				if origin == "" {
-					return true
-				}
-				if u, err := url.Parse(origin); err == nil && u.Host == r.Host {
-					return true
-				}
-				if len(cfg.AllowedOrigins) == 0 {
-					return true
-				}
-				for _, o := range cfg.AllowedOrigins {
-					if o == origin {
-						return true
-					}
-				}
-				return false
-			},
-		},
+		rm:             room.NewRoomManager(serverID, rdb),
 		db:             db,
 		rdb:            rdb,
 		authLimiter:    middleware.NewLimiter(0.5, 5),
 		actionLimiter:  middleware.NewLimiter(5.0, 10),
-		generalLimiter: middleware.NewLimiter(2.0, 5),
+		generalLimiter: middleware.NewLimiter(5.0, 15),
 		cookieSecret:   secretBytes,
-		turnTimeout:    turnTimeout,
-		allowedOrigins: cfg.AllowedOrigins,
-		serverID:       serverID,
-		bots:           newBotTracker("/var/run/docker.sock"),
+		turnTimeout:       turnTimeout,
+		autoDealDelay:     5 * time.Second,
+		hostTransferDelay: 10 * time.Second,
+		allowedOrigins:    cfg.AllowedOrigins,
+		serverID:          serverID,
+		bots:              newBotTracker(resolveDockerAPIURL(), resolveDockerSocketPath()),
+	}
+	s.upgrader = websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool {
+			origin := r.Header.Get("Origin")
+			if origin == "" {
+				return true
+			}
+			return s.isOriginAllowed(r, origin)
+		},
 	}
 
 	s.rm.SetOnRoomClose(s.stopBotsForRoom)

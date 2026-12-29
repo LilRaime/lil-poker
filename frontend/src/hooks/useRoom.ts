@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 
 interface UseRoomReturn {
   currentRoomId: string | null;
@@ -17,6 +17,24 @@ export function useRoom(): UseRoomReturn {
   const [currentRoomCreatorId, setCurrentRoomCreatorId] = useState<string>(() => {
     return localStorage.getItem("lastRoomCreatorId") ?? "";
   });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const urlRoom = new URLSearchParams(window.location.search).get("room");
+      if (urlRoom) {
+        const normalized = urlRoom.toUpperCase();
+        setCurrentRoomId(normalized);
+        localStorage.setItem("lastRoom", normalized);
+      } else {
+        setCurrentRoomId(null);
+        setCurrentRoomCreatorId("");
+        localStorage.removeItem("lastRoom");
+        localStorage.removeItem("lastRoomCreatorId");
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const setRoomCreatorId = useCallback((creatorId: string) => {
     setCurrentRoomCreatorId(creatorId);

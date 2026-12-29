@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { pokerApi } from "../services/api";
 
-export type RoomAccessStatus = "idle" | "checking" | "granted" | "locked";
+export type RoomAccessStatus = "idle" | "checking" | "granted" | "locked" | "not_found";
 
 interface Checked {
   roomId: string;
-  status: "granted" | "locked";
+  status: "granted" | "locked" | "not_found";
   name: string;
 }
 
@@ -25,8 +25,13 @@ export function useRoomAccess(playerId: string, roomId: string | null) {
           name: res.name,
         });
       })
-      .catch(() => {
-        if (!ignore) setChecked({ roomId, status: "granted", name: "" });
+      .catch((err: any) => {
+        if (ignore) return;
+        if (err?.status === 404) {
+          setChecked({ roomId, status: "not_found", name: "" });
+          return;
+        }
+        setChecked({ roomId, status: "granted", name: "" });
       });
     return () => {
       ignore = true;

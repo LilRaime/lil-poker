@@ -8,14 +8,87 @@ import (
 	"lil-poker/internal/room"
 )
 
+func cancelAutoDealLocked(r *room.Room) {
+	if r.AutoDealCancel != nil {
+		close(r.AutoDealCancel)
+		r.AutoDealCancel = nil
+	}
+	r.Sg.SetAutoDealDeadline(0)
+}
+
+func (s *Server) cancelAutoDeal(r *room.Room) {
+	r.TimerMu.Lock()
+	cancelAutoDealLocked(r)
+	r.TimerMu.Unlock()
+}
+
+func (s *Server) scheduleAutoDeal(r *room.Room) {
+	if !r.Sg.GetAutoDeal() {
+		return
+	}
+
+	r.Sg.RLock()
+	g := r.Sg.GetGame()
+	eligible := 0
+	if g.Phase == game.PhaseWaiting && g.HandCount > 0 {
+		for _, p := range g.Players {
+			if p.Chips > 0 && !p.SittingOut {
+				eligible++
+			}
+		}
+	}
+	r.Sg.RUnlock()
+
+	if eligible < 2 {
+		s.cancelAutoDeal(r)
+		return
+	}
+
+	delay := s.autoDealDelay
+	if delay <= 0 {
+		delay = 5 * time.Second
+	}
+
+	r.TimerMu.Lock()
+	cancelAutoDealLocked(r)
+	ch := make(chan struct{})
+	r.AutoDealCancel = ch
+	deadline := time.Now().Add(delay).UnixMilli()
+	r.Sg.SetAutoDealDeadline(deadline)
+	r.TimerMu.Unlock()
+
+	s.broadcast(r)
+
+	go func(cancelCh chan struct{}, d time.Duration) {
+		select {
+		case <-cancelCh:
+			return
+		case <-time.After(d):
+			if !r.Sg.GetAutoDeal() {
+				r.Sg.SetAutoDealDeadline(0)
+				return
+			}
+			if _, err := s.startHand(r); err != nil {
+				r.TimerMu.Lock()
+				if r.AutoDealCancel == cancelCh {
+					r.AutoDealCancel = nil
+					r.Sg.SetAutoDealDeadline(0)
+				}
+				r.TimerMu.Unlock()
+				s.broadcast(r)
+			}
+		}
+	}(ch, delay)
+}
+
 func (s *Server) resetTimer(r *room.Room) {
 	r.TimerMu.Lock()
-	defer r.TimerMu.Unlock()
 
 	if r.TimerCancel != nil {
 		close(r.TimerCancel)
 		r.TimerCancel = nil
 	}
+	cancelAutoDealLocked(r)
 
 	timeout := s.turnTimeout
 	if r.TurnTimeoutSecs > 0 {
@@ -24,10 +97,13 @@ func (s *Server) resetTimer(r *room.Room) {
 
 	r.Sg.Lock()
 	g := r.Sg.GetGame()
-	isActive := g.Phase != game.PhaseWaiting && g.ActiveIdx >= 0 && g.ActiveIdx < len(g.Players)
+	isRITPending := g.RunItTwicePending
+	isActive := !isRITPending && g.Phase != game.PhaseWaiting && g.ActiveIdx >= 0 && g.ActiveIdx < len(g.Players)
 
 	var activeID string
-	if isActive {
+	if isRITPending {
+		r.Sg.SetActionDeadline(time.Now().Add(10 * time.Second).UnixMilli())
+	} else if isActive {
 		activeID = g.Players[g.ActiveIdx].ID
 		r.Sg.SetActionDeadline(time.Now().Add(timeout).UnixMilli())
 	} else {
@@ -35,12 +111,31 @@ func (s *Server) resetTimer(r *room.Room) {
 	}
 	r.Sg.Unlock()
 
+	if isRITPending {
+		r.TimerCancel = make(chan struct{})
+		cancelChan := r.TimerCancel
+		r.TimerMu.Unlock()
+
+		go func(ch chan struct{}) {
+			select {
+			case <-ch:
+				return
+			case <-time.After(10 * time.Second):
+				s.HandleRunItTwiceTimeout(r)
+			}
+		}(cancelChan)
+		return
+	}
+
 	if !isActive {
+		r.TimerMu.Unlock()
+		s.scheduleAutoDeal(r)
 		return
 	}
 
 	r.TimerCancel = make(chan struct{})
 	cancelChan := r.TimerCancel
+	r.TimerMu.Unlock()
 
 	go func(pID string, ch chan struct{}, t time.Duration) {
 		select {
@@ -109,6 +204,39 @@ func (s *Server) HandleTurnTimeout(r *room.Room, playerID string) {
 	if r.StartingChips == 0 {
 		s.flushChipsAsync(chipUpdates)
 	}
+	s.broadcast(r)
+	s.resetTimer(r)
+}
+
+func (s *Server) HandleRunItTwiceTimeout(r *room.Room) {
+	var (
+		resolved      bool
+		completedHand *game.CompletedHand
+		chipUpdates   map[string]int
+	)
+	r.Sg.Lock()
+	g := r.Sg.GetGame()
+	if g.RunItTwicePending {
+		resolved = true
+		g.ResolveRunItTwice(false)
+		r.Sg.UpdateHandEvaluations()
+		r.Sg.CheckRecordHandHistoryLocked()
+		completedHand = g.ConsumeCompletedHand()
+		chipUpdates = make(map[string]int, len(g.Players))
+		for _, p := range g.Players {
+			chipUpdates[p.ID] = p.Chips
+		}
+	}
+	r.Sg.Unlock()
+
+	if !resolved {
+		return
+	}
+	s.persistCompletedHand(r, completedHand)
+	if r.StartingChips == 0 {
+		s.flushChipsAsync(chipUpdates)
+	}
+	r.Sg.AddSystemMessage("Run It Twice timed out — running it once.")
 	s.broadcast(r)
 	s.resetTimer(r)
 }

@@ -9,6 +9,7 @@ interface LobbyProps {
   onLogout: () => void;
   onRebuy: () => void;
   isTournament?: boolean;
+  isCreator?: boolean;
 }
 
 export default function Lobby({
@@ -19,6 +20,7 @@ export default function Lobby({
   onLogout,
   onRebuy,
   isTournament = false,
+  isCreator = false,
 }: LobbyProps) {
   return (
     <div className="w-full max-w-3xl mt-4 bg-surface border border-rim rounded-xl px-4 sm:px-5 py-3.5 shadow-lg animate-fade-in">
@@ -61,13 +63,15 @@ export default function Lobby({
               Take a Seat
             </button>
           )}
-          <button
-            type="button"
-            onClick={onReset}
-            className="px-3 py-2 bg-subtle hover:bg-elevated text-ink-muted hover:text-ink font-medium text-xs rounded-lg border border-rim transition-colors"
-          >
-            Reset Table
-          </button>
+          {isCreator && (
+            <button
+              type="button"
+              onClick={onReset}
+              className="px-3 py-2 bg-subtle hover:bg-elevated text-ink-muted hover:text-ink font-medium text-xs rounded-lg border border-rim transition-colors"
+            >
+              Reset Table
+            </button>
+          )}
           <button
             type="button"
             onClick={onLogout}

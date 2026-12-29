@@ -42,17 +42,67 @@ func (s *Server) registerClient(r *room.Room, client *room.WsClient) {
 	r.Wsm.Register(client)
 }
 
+func (s *Server) isBotClient(r *room.Room, userID, username string) bool {
+	return s.bots.IsManagedBot(r.ID, username) || r.IsBotPlayer(userID, username)
+}
+
+func (s *Server) selectNextHost(r *room.Room, excludeID string) (string, string) {
+	clients := r.Wsm.ConnectedClients()
+	if len(clients) == 0 {
+		return "", ""
+	}
+	r.Sg.RLock()
+	seated := make(map[string]bool, len(r.Sg.GetGame().Players))
+	for _, p := range r.Sg.GetGame().Players {
+		seated[p.ID] = true
+	}
+	r.Sg.RUnlock()
+
+	var fallbackID, fallbackName string
+	for _, c := range clients {
+		if c.PlayerID == "" || c.PlayerID == excludeID {
+			continue
+		}
+		if s.isBotClient(r, c.PlayerID, c.Username) {
+			continue
+		}
+		if seated[c.PlayerID] {
+			return c.PlayerID, c.Username
+		}
+		if fallbackID == "" {
+			fallbackID = c.PlayerID
+			fallbackName = c.Username
+		}
+	}
+	return fallbackID, fallbackName
+}
+
 func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 	r.Wsm.Unregister(client)
 
-	if client.PlayerID == r.CreatorID && r.CreatorID != "" {
-		go func() {
-			time.Sleep(10 * time.Second)
-			if !r.Wsm.IsPlayerConnected(r.CreatorID) {
-				slog.Info("Creator disconnected, removing room", "room_id", r.ID, "creator_id", r.CreatorID)
-				s.rm.DeleteRoom(r.ID)
+	grace := s.hostTransferDelay
+	if grace <= 0 {
+		grace = 10 * time.Second
+	}
+
+	oldCreator := r.GetCreatorID()
+	if client.PlayerID == oldCreator && oldCreator != "" {
+		go func(expectedCreator string) {
+			time.Sleep(grace)
+			if r.Wsm.IsPlayerConnected(expectedCreator) || r.GetCreatorID() != expectedCreator {
+				return
 			}
-		}()
+			if nextID, nextName := s.selectNextHost(r, expectedCreator); nextID != "" {
+				r.SetCreator(nextID)
+				s.rm.UpdateRoomInRedis(r)
+				slog.Info("Creator disconnected, transferred host", "room_id", r.ID, "new_creator_id", nextID, "new_creator_name", nextName)
+				r.Sg.AddSystemMessage(fmt.Sprintf("Host transferred to %s.", nextName))
+				s.broadcast(r)
+				return
+			}
+			slog.Info("Creator disconnected, removing room", "room_id", r.ID, "creator_id", expectedCreator)
+			s.rm.DeleteRoom(r.ID)
+		}(oldCreator)
 	}
 
 	if client.PlayerID != "" {
@@ -61,8 +111,10 @@ func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 			if !r.Wsm.IsPlayerConnected(pID) {
 				r.Sg.Lock()
 				g := r.Sg.GetGame()
+				wasActiveHand := g.Phase != game.PhaseWaiting
 				var pName string
 				var completedHand *game.CompletedHand
+				var chipUpdates map[string]int
 				isPlayerActive := false
 				for _, p := range g.Players {
 					if p.ID == pID {
@@ -75,6 +127,12 @@ func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 							r.Sg.UpdateHandEvaluations()
 							r.Sg.CheckRecordHandHistoryLocked()
 							completedHand = g.ConsumeCompletedHand()
+							if wasActiveHand && g.Phase == game.PhaseWaiting {
+								chipUpdates = make(map[string]int, len(g.Players))
+								for _, gp := range g.Players {
+									chipUpdates[gp.ID] = gp.Chips
+								}
+							}
 						}
 						break
 					}
@@ -82,6 +140,9 @@ func (s *Server) unregisterClient(r *room.Room, client *room.WsClient) {
 				r.Sg.Unlock()
 
 				s.persistCompletedHand(r, completedHand)
+				if r.StartingChips == 0 {
+					s.flushChipsAsync(chipUpdates)
+				}
 
 				if pName != "" {
 					slog.Info("Player disconnected, forced sit-out", "room_id", r.ID, "player", pName)
@@ -177,6 +238,7 @@ func (s *Server) readPump(r2 *room.Room, client *room.WsClient) {
 				}
 			}
 			r2.Sg.AddChatMessage(client.PlayerID, name, text)
+			r2.Touch()
 			s.broadcast(r2)
 
 		case "reaction":
@@ -207,6 +269,7 @@ func (s *Server) readPump(r2 *room.Room, client *room.WsClient) {
 				}(client.PlayerID, text)
 			}
 			r2.Sg.Unlock()
+			r2.Touch()
 			s.broadcast(r2)
 		}
 	}

@@ -16,10 +16,14 @@ type SafeGame struct {
 	mu                    sync.RWMutex
 	game                  *game.Game
 	actionDeadline        atomic.Int64
+	autoDeal              atomic.Bool
+	autoDealDeadline      atomic.Int64
+	hasPassword           atomic.Bool
 	chatMessages          []types.ChatMessage
 	handHistory           []types.HandHistoryEntry
 	lastRecordedHandCount int
 	CreatorID             string
+	MaxPlayers            int
 }
 
 func NewSafeGame(sb, bb int) *SafeGame {
@@ -39,6 +43,7 @@ func (sg *SafeGame) CheckRecordHandHistoryLocked() {
 				PlayerID:   w.Player.ID,
 				PlayerName: w.Player.Name,
 				Amount:     w.Amount,
+				Board:      w.Board,
 			}
 			if len(w.Hand.Cards) > 0 {
 				ws.HandRank = w.Hand.Description()
@@ -104,6 +109,50 @@ func (sg *SafeGame) GetActionDeadline() int64 {
 
 func (sg *SafeGame) SetActionDeadline(d int64) {
 	sg.actionDeadline.Store(d)
+}
+
+func (sg *SafeGame) GetAutoDeal() bool {
+	return sg.autoDeal.Load()
+}
+
+func (sg *SafeGame) SetAutoDeal(v bool) {
+	sg.autoDeal.Store(v)
+}
+
+func (sg *SafeGame) GetAutoDealDeadline() int64 {
+	return sg.autoDealDeadline.Load()
+}
+
+func (sg *SafeGame) SetAutoDealDeadline(d int64) {
+	sg.autoDealDeadline.Store(d)
+}
+
+func (sg *SafeGame) GetHasPassword() bool {
+	return sg.hasPassword.Load()
+}
+
+func (sg *SafeGame) SetHasPassword(v bool) {
+	sg.hasPassword.Store(v)
+}
+
+func (sg *SafeGame) SetCreatorID(id string) {
+	sg.mu.Lock()
+	sg.CreatorID = id
+	sg.mu.Unlock()
+}
+
+func (sg *SafeGame) HasPlayer(playerID string) bool {
+	if playerID == "" {
+		return false
+	}
+	sg.mu.RLock()
+	defer sg.mu.RUnlock()
+	for _, p := range sg.game.Players {
+		if p.ID == playerID {
+			return true
+		}
+	}
+	return false
 }
 
 func higherRank(r1, r2 card.Rank) card.Rank {

@@ -40,10 +40,21 @@ type botTracker struct {
 	stopLocal  func(cmd *exec.Cmd) error
 }
 
-func newBotTracker(socketPath string) *botTracker {
+func resolveDockerAPIURL() string {
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("DOCKER_API_URL")), "/")
+}
+
+func resolveDockerSocketPath() string {
+	if sock := strings.TrimSpace(os.Getenv("DOCKER_SOCK")); sock != "" {
+		return sock
+	}
+	return "/var/run/docker.sock"
+}
+
+func newBotTracker(apiURL, socketPath string) *botTracker {
 	return &botTracker{
 		stopDocker: func(ctx context.Context, containerID string) error {
-			return stopDockerContainer(ctx, socketPath, containerID)
+			return stopDockerContainer(ctx, apiURL, socketPath, containerID)
 		},
 		stopLocal: stopLocalProcess,
 	}
@@ -71,6 +82,20 @@ func (bt *botTracker) UnregisterCmd(cmd *exec.Cmd) {
 		}
 	}
 	bt.bots = kept
+}
+
+func (bt *botTracker) IsManagedBot(roomID, playerName string) bool {
+	if bt == nil || playerName == "" {
+		return false
+	}
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	for _, b := range bt.bots {
+		if (roomID == "" || b.RoomID == roomID) && matchesBotName(b.Name, playerName) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesBotName(botName, playerName string) bool {
@@ -196,12 +221,19 @@ func newDockerClient(socketPath string, timeout time.Duration) *http.Client {
 	}
 }
 
-func stopDockerContainer(ctx context.Context, socketPath, containerID string) error {
+func newDockerTransportClient(apiURL, socketPath string, timeout time.Duration) (*http.Client, string) {
+	if apiURL != "" {
+		return &http.Client{Timeout: timeout}, strings.TrimRight(apiURL, "/")
+	}
+	return newDockerClient(socketPath, timeout), "http://localhost"
+}
+
+func stopDockerContainer(ctx context.Context, apiURL, socketPath, containerID string) error {
 	if containerID == "" {
 		return nil
 	}
-	client := newDockerClient(socketPath, 5*time.Second)
-	return stopDockerContainerWithClient(ctx, client, "http://localhost", containerID)
+	client, baseURL := newDockerTransportClient(apiURL, socketPath, 5*time.Second)
+	return stopDockerContainerWithClient(ctx, client, baseURL, containerID)
 }
 
 func stopDockerContainerWithClient(ctx context.Context, client *http.Client, baseURL, containerID string) error {
@@ -299,7 +331,8 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.RequireAuth(func(w http.ResponseWriter, r *http.Request, user *store.User) {
-		if user != nil && r2.CreatorID != "" && user.UUID != r2.CreatorID {
+		creatorID := r2.GetCreatorID()
+		if user != nil && creatorID != "" && user.UUID != creatorID {
 			writeError(w, http.StatusForbidden, "only the room creator can add bots")
 			return
 		}
@@ -328,9 +361,16 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		var botName string
 		var containerCmd []string
 
-		dockerSocketPath := "/var/run/docker.sock"
+		dockerAPIURL := resolveDockerAPIURL()
+		dockerSocketPath := resolveDockerSocketPath()
+		useDocker := dockerAPIURL != ""
+		if !useDocker {
+			if _, err := os.Stat(dockerSocketPath); err == nil {
+				useDocker = true
+			}
+		}
 
-		if _, err := os.Stat(dockerSocketPath); err == nil {
+		if useDocker {
 			hostname, hostErr := os.Hostname()
 			if hostErr != nil {
 				slog.Error("Failed to get hostname for Docker API lookup", "err", hostErr)
@@ -338,9 +378,9 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			client := newDockerClient(dockerSocketPath, 10*time.Second)
+			client, baseURL := newDockerTransportClient(dockerAPIURL, dockerSocketPath, 10*time.Second)
 
-			resp, getErr := client.Get(fmt.Sprintf("http://localhost/containers/%s/json", hostname))
+			resp, getErr := client.Get(fmt.Sprintf("%s/containers/%s/json", baseURL, hostname))
 			if getErr != nil {
 				slog.Error("Docker API lookup failed", "err", getErr)
 				writeError(w, http.StatusInternalServerError, "failed to contact Docker daemon")
@@ -434,7 +474,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			createURL := fmt.Sprintf("http://localhost/containers/create?name=%s", url.QueryEscape(botName))
+			createURL := fmt.Sprintf("%s/containers/create?name=%s", baseURL, url.QueryEscape(botName))
 			postResp, createErr := client.Post(createURL, "application/json", bytes.NewReader(payloadBytes))
 			if createErr != nil {
 				slog.Error("Failed to post container create to Docker socket", "err", createErr)
@@ -464,11 +504,11 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			startUrl := fmt.Sprintf("http://localhost/containers/%s/start", createResp.ID)
+			startUrl := fmt.Sprintf("%s/containers/%s/start", baseURL, createResp.ID)
 			startResp, startErr := client.Post(startUrl, "application/json", nil)
 			if startErr != nil {
 				slog.Error("Failed to start container via Docker API", "err", startErr)
-				_ = stopDockerContainer(context.Background(), dockerSocketPath, createResp.ID)
+				_ = stopDockerContainer(context.Background(), dockerAPIURL, dockerSocketPath, createResp.ID)
 				writeError(w, http.StatusInternalServerError, "failed to start bot container")
 				return
 			}
@@ -476,7 +516,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 
 			if startResp.StatusCode != http.StatusNoContent && startResp.StatusCode != http.StatusOK {
 				slog.Error("Docker container start returned status", "status", startResp.Status)
-				_ = stopDockerContainer(context.Background(), dockerSocketPath, createResp.ID)
+				_ = stopDockerContainer(context.Background(), dockerAPIURL, dockerSocketPath, createResp.ID)
 				writeError(w, http.StatusInternalServerError, "Docker failed to start container")
 				return
 			}
@@ -486,6 +526,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 				RoomID:      r2.ID,
 				ContainerID: createResp.ID,
 			})
+			r2.Touch()
 
 			slog.Info("Successfully spawned bot inside Docker container", "name", botName, "image", imageName, "id", createResp.ID)
 			writeJSON(w, http.StatusCreated, map[string]string{
@@ -505,18 +546,24 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		if botType == "ppo" || botType == "rl" {
 			botName = generateBotName("PPO_Bot_")
 			r2.AllowBotName(botName)
-			pythonPath := "/mnt/e/lil-poker-rl/.venv/bin/python"
-			botDir := "/mnt/e/lil-poker-rl"
+			botDir := strings.TrimSpace(os.Getenv("RL_BOT_DIR"))
+			pythonPath := strings.TrimSpace(os.Getenv("RL_BOT_PYTHON"))
 
-			if _, err := os.Stat(pythonPath); os.IsNotExist(err) {
+			if botDir == "" {
 				cwd, _ := os.Getwd()
 				relPath := filepath.Join(cwd, "..", "lil-poker-rl")
-				if _, err := os.Stat(filepath.Join(relPath, ".venv", "bin", "python")); err == nil {
-					pythonPath = filepath.Join(relPath, ".venv", "bin", "python")
+				if _, err := os.Stat(relPath); err == nil {
 					botDir = relPath
 				} else {
-					pythonPath = "python3"
 					botDir = "."
+				}
+			}
+			if pythonPath == "" {
+				venvPython := filepath.Join(botDir, ".venv", "bin", "python")
+				if _, err := os.Stat(venvPython); err == nil {
+					pythonPath = venvPython
+				} else {
+					pythonPath = "python3"
 				}
 			}
 
@@ -525,10 +572,16 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 		} else {
 			botName = generateBotName("CFR_Bot_")
 			r2.AllowBotName(botName)
-			cwd, _ := os.Getwd()
-			rustDir := filepath.Join(cwd, "..", "lil-poker-rs")
+			rustDir := strings.TrimSpace(os.Getenv("MCCFR_BOT_DIR"))
+			if rustDir == "" {
+				cwd, _ := os.Getwd()
+				candidate := filepath.Join(cwd, "..", "lil-poker-rs")
+				if _, err := os.Stat(candidate); err == nil {
+					rustDir = candidate
+				}
+			}
 
-			if _, err := os.Stat(rustDir); err == nil {
+			if rustDir != "" {
 				execCmd = exec.Command("cargo", "run", "--release", "--bin", "play_live", "--", "--room", r2.ID, "--url", backendURL, "--name", botName, "--subgame-search")
 				execCmd.Dir = rustDir
 			} else {
@@ -552,6 +605,7 @@ func (s *Server) handleAddBot(w http.ResponseWriter, r *http.Request) {
 			RoomID: r2.ID,
 			Cmd:    execCmd,
 		})
+		r2.Touch()
 
 		go func(cmd *exec.Cmd, name string) {
 			waitErr := cmd.Wait()

@@ -64,6 +64,26 @@ func CreateGuestUser(db *sql.DB, username, passwordHash string) (*User, error) {
 	return createUser(db, username, passwordHash, true)
 }
 
+func UpgradeGuestUser(db *sql.DB, uuidStr, username, passwordHash string) (*User, error) {
+	query := `
+	UPDATE users
+	SET username = $1, password = $2, is_guest = FALSE
+	WHERE uuid = $3 AND is_guest = TRUE
+	RETURNING uuid, username, password, chips, rebuys_remaining, is_guest`
+
+	var u User
+	err := db.QueryRow(query, username, passwordHash, uuidStr).Scan(
+		&u.UUID, &u.Username, &u.Password, &u.Chips, &u.RebuysRemaining, &u.IsGuest,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to upgrade guest user: %w", err)
+	}
+	return &u, nil
+}
+
 func ResetUserRebuys(db *sql.DB, uuidStr string, rebuys int) error {
 	query := `UPDATE users SET rebuys_remaining = $1 WHERE uuid = $2`
 	_, err := db.Exec(query, rebuys, uuidStr)

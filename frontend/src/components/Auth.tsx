@@ -58,6 +58,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bodyData),
       });
@@ -71,7 +72,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
       onAuthSuccess(
         data.uuid,
         data.username,
-        data.chips || 10000,
+        data.chips ?? 10000,
         mode === "guest",
         data.password
       );
@@ -145,7 +146,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
             <input
               type="text"
               required
-              maxLength={12}
+              maxLength={mode === "guest" ? 12 : 20}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Username"

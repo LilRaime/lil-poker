@@ -35,6 +35,9 @@ type RoomInfo struct {
 	MaxRebuys           int    `json:"max_rebuys"`
 	TurnTimeoutSecs     int    `json:"turn_timeout_secs"`
 	HasPassword         bool   `json:"has_password"`
+	Ante                int    `json:"ante"`
+	AnteMode            string `json:"ante_mode"`
+	RunItTwice          bool   `json:"run_it_twice"`
 }
 
 type Room struct {
@@ -45,6 +48,7 @@ type Room struct {
 	Sg                  *SafeGame
 	Wsm                 *WSManager
 	TimerCancel         chan struct{}
+	AutoDealCancel      chan struct{}
 	TimerMu             sync.Mutex
 	LastActive          time.Time
 	Mu                  sync.Mutex
@@ -52,15 +56,22 @@ type Room struct {
 	StartingChips       int
 	MaxRebuys           int
 	TurnTimeoutSecs     int
+	InitialSmallBlind   int
+	InitialBigBlind     int
+	InitialAnte         int
+	AnteMode            string
+	RunItTwiceEnabled   bool
 	access              roomAccess
 }
 
-func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int, passwordHash string) *Room {
+func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs int, passwordHash string, rdb *redis.Client) *Room {
 	sg := NewSafeGame(sb, bb)
 	sg.CreatorID = creatorID
 	if maxPlayers < 2 || maxPlayers > 8 {
 		maxPlayers = 8
 	}
+	sg.MaxPlayers = maxPlayers
+	sg.SetHasPassword(passwordHash != "")
 	r := &Room{
 		ID:                  id,
 		Name:                name,
@@ -73,11 +84,48 @@ func newRoom(id, name, creatorID string, maxPlayers, sb, bb, escalationMins, sta
 		StartingChips:       startingChips,
 		MaxRebuys:           maxRebuys,
 		TurnTimeoutSecs:     turnTimeoutSecs,
+		InitialSmallBlind:   sb,
+		InitialBigBlind:     bb,
 	}
-	r.access.init(passwordHash, creatorID)
+	r.access.init(id, passwordHash, creatorID, rdb)
 	sg.game.BlindEscalationMins = escalationMins
 	sg.game.MaxRebuys = maxRebuys
+	sg.game.MaxPlayers = maxPlayers
 	return r
+}
+
+func (room *Room) ConfigureExtras(ante int, anteMode string, runItTwice bool) {
+	if anteMode != "classic" && anteMode != "bba" {
+		anteMode = "none"
+		ante = 0
+	}
+	room.Mu.Lock()
+	room.InitialAnte = ante
+	room.AnteMode = anteMode
+	room.RunItTwiceEnabled = runItTwice
+	room.Mu.Unlock()
+
+	room.Sg.Lock()
+	g := room.Sg.GetGame()
+	g.Ante = ante
+	g.AnteMode = anteMode
+	g.RunItTwiceEnabled = runItTwice
+	room.Sg.Unlock()
+}
+
+func (room *Room) GetCreatorID() string {
+	room.Mu.Lock()
+	id := room.CreatorID
+	room.Mu.Unlock()
+	return id
+}
+
+func (room *Room) SetCreator(creatorID string) {
+	room.Mu.Lock()
+	room.CreatorID = creatorID
+	room.Mu.Unlock()
+	room.Sg.SetCreatorID(creatorID)
+	room.GrantAccess(creatorID)
 }
 
 func (room *Room) Touch() {
@@ -92,12 +140,27 @@ func (room *Room) Close() {
 		close(room.TimerCancel)
 		room.TimerCancel = nil
 	}
+	if room.AutoDealCancel != nil {
+		close(room.AutoDealCancel)
+		room.AutoDealCancel = nil
+	}
 	room.TimerMu.Unlock()
 	room.Wsm.Close()
 }
 
 func (room *Room) Info() RoomInfo {
 	snap := room.Sg.getSnapshot()
+	room.Mu.Lock()
+	ante := room.InitialAnte
+	anteMode := room.AnteMode
+	rit := room.RunItTwiceEnabled
+	room.Mu.Unlock()
+	if snap.Ante > 0 {
+		ante = snap.Ante
+	}
+	if anteMode == "" {
+		anteMode = "none"
+	}
 	return RoomInfo{
 		ID:                  room.ID,
 		Name:                room.Name,
@@ -106,12 +169,15 @@ func (room *Room) Info() RoomInfo {
 		Phase:               snap.Phase,
 		SmallBlind:          snap.SmallBlind,
 		BigBlind:            snap.BigBlind,
-		CreatorID:           room.CreatorID,
+		CreatorID:           room.GetCreatorID(),
 		BlindEscalationMins: room.BlindEscalationMins,
 		StartingChips:       room.StartingChips,
 		MaxRebuys:           room.MaxRebuys,
 		TurnTimeoutSecs:     room.TurnTimeoutSecs,
 		HasPassword:         room.HasPassword(),
+		Ante:                ante,
+		AnteMode:            anteMode,
+		RunItTwice:          rit,
 	}
 }
 
@@ -172,7 +238,7 @@ func (rm *RoomManager) CreateRoom(id, name, creatorID string, maxPlayers, sb, bb
 			id = rm.generateID()
 		}
 	}
-	r := newRoom(id, name, creatorID, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs, passwordHash)
+	r := newRoom(id, name, creatorID, maxPlayers, sb, bb, escalationMins, startingChips, maxRebuys, turnTimeoutSecs, passwordHash, rm.rdb)
 	rm.rooms[id] = r
 
 	if rm.rdb != nil {
@@ -198,6 +264,21 @@ func (rm *RoomManager) GetRoom(id string) (*Room, bool) {
 	return r, ok
 }
 
+func (rm *RoomManager) FindPlayerRoom(playerID string) (*RoomInfo, bool) {
+	if playerID == "" {
+		return nil, false
+	}
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	for _, r := range rm.rooms {
+		if r.Sg.HasPlayer(playerID) {
+			info := r.Info()
+			return &info, true
+		}
+	}
+	return nil, false
+}
+
 func (rm *RoomManager) DeleteRoom(id string) {
 	rm.mu.Lock()
 	r, ok := rm.rooms[id]
@@ -211,6 +292,7 @@ func (rm *RoomManager) DeleteRoom(id string) {
 	rm.mu.Unlock()
 
 	if ok {
+		r.ClearAccessRedis()
 		r.Close()
 		if cb != nil {
 			cb(id)
@@ -352,6 +434,7 @@ func (rm *RoomManager) janitor() {
 				rm.mu.Unlock()
 
 				for _, r := range toClose {
+					r.ClearAccessRedis()
 					go r.Close()
 					if cb != nil {
 						go cb(r.ID)

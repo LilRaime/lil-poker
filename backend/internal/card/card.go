@@ -68,29 +68,26 @@ func (c Card) MarshalJSON() ([]byte, error) {
 	return []byte(fmt.Sprintf(`"%s"`, c.String())), nil
 }
 
-func (c *Card) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
-		return err
-	}
+func Parse(s string) (Card, error) {
 	runes := []rune(s)
 	if len(runes) < 2 {
-		return fmt.Errorf("invalid card string: %q", s)
+		return Card{}, fmt.Errorf("invalid card string: %q", s)
 	}
 	suitRune := runes[len(runes)-1]
 	rankStr := string(runes[:len(runes)-1])
 
+	var c Card
 	switch suitRune {
-	case '♠':
+	case '♠', 's', 'S':
 		c.Suit = Spades
-	case '♥':
+	case '♥', 'h', 'H':
 		c.Suit = Hearts
-	case '♦':
+	case '♦', 'd', 'D':
 		c.Suit = Diamonds
-	case '♣':
+	case '♣', 'c', 'C':
 		c.Suit = Clubs
 	default:
-		return fmt.Errorf("invalid suit rune: %c", suitRune)
+		return Card{}, fmt.Errorf("invalid suit rune: %c", suitRune)
 	}
 
 	switch rankStr {
@@ -110,19 +107,32 @@ func (c *Card) UnmarshalJSON(data []byte) error {
 		c.Rank = Eight
 	case "9":
 		c.Rank = Nine
-	case "10":
+	case "10", "T", "t":
 		c.Rank = Ten
-	case "J":
+	case "J", "j":
 		c.Rank = Jack
-	case "Q":
+	case "Q", "q":
 		c.Rank = Queen
-	case "K":
+	case "K", "k":
 		c.Rank = King
-	case "A":
+	case "A", "a":
 		c.Rank = Ace
 	default:
-		return fmt.Errorf("invalid rank string: %q", rankStr)
+		return Card{}, fmt.Errorf("invalid rank string: %q", rankStr)
 	}
+	return c, nil
+}
+
+func (c *Card) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	parsed, err := Parse(s)
+	if err != nil {
+		return err
+	}
+	*c = parsed
 	return nil
 }
 

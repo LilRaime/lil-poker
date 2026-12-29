@@ -8,6 +8,7 @@ import (
 	"lil-poker/internal/deck"
 	"lil-poker/internal/hand"
 	"math/rand"
+	"sort"
 	"strings"
 	"time"
 )
@@ -84,6 +85,19 @@ type Game struct {
 	BigBlindIdx         int
 	LastRaiseSize       int
 	MaxRebuys           int
+	MaxPlayers          int
+	Ante                int
+	AnteMode            string
+	DeadPot             int
+	RunItTwiceEnabled   bool
+	RunItTwicePending   bool
+	RunItTwiceActive    bool
+	RunItTwiceEligible  []string
+	RunItTwiceVotes     map[string]bool
+	SecondBoard         []card.Card
+	RabbitBoard         []card.Card
+	CanRabbitHunt       bool
+	EliminatedOrder     []string
 	currentHand         *handTracker
 	lastCompletedHand   *CompletedHand
 }
@@ -96,6 +110,8 @@ func NewGame(smallBlind, bigBlind int) *Game {
 		SmallBlindIdx: -1,
 		BigBlindIdx:   -1,
 		LastRaiseSize: bigBlind,
+		MaxPlayers:    8,
+		AnteMode:      "none",
 	}
 }
 
@@ -114,6 +130,15 @@ func (g *Game) Reset(smallBlind, bigBlind int) {
 	g.SmallBlindIdx = -1
 	g.BigBlindIdx = -1
 	g.LastRaiseSize = bigBlind
+	g.DeadPot = 0
+	g.RunItTwicePending = false
+	g.RunItTwiceActive = false
+	g.RunItTwiceEligible = nil
+	g.RunItTwiceVotes = nil
+	g.SecondBoard = nil
+	g.RabbitBoard = nil
+	g.CanRabbitHunt = false
+	g.EliminatedOrder = nil
 	g.currentHand = nil
 	g.lastCompletedHand = nil
 	for _, p := range g.Players {
@@ -130,14 +155,21 @@ func (g *Game) Reset(smallBlind, bigBlind int) {
 }
 
 func (g *Game) AddPlayer(id, name string, chips int, seat int) error {
-	if len(g.Players) >= 8 {
-		return errors.New("table full (max 8 players)")
+	maxSeats := g.MaxPlayers
+	if maxSeats < 2 || maxSeats > 8 {
+		maxSeats = 8
+	}
+	if len(g.Players) >= maxSeats {
+		return fmt.Errorf("table full (max %d players)", maxSeats)
 	}
 	if g.Phase != PhaseWaiting {
 		return errors.New("the game is already underway")
 	}
 	if chips <= 0 {
 		return errors.New("you have no chips — please rebuy before joining")
+	}
+	if seat >= maxSeats {
+		return fmt.Errorf("seat %d is out of range (max %d seats)", seat, maxSeats)
 	}
 	for _, p := range g.Players {
 		if p.ID == id {
@@ -146,17 +178,17 @@ func (g *Game) AddPlayer(id, name string, chips int, seat int) error {
 		if strings.EqualFold(p.Name, name) {
 			return fmt.Errorf("player name '%s' is already taken", name)
 		}
-		if p.Seat == seat && seat >= 0 && seat <= 7 {
+		if p.Seat == seat && seat >= 0 && seat < maxSeats {
 			return fmt.Errorf("seat %d is already occupied", seat)
 		}
 	}
-	if seat < 0 || seat > 7 {
+	if seat < 0 || seat >= maxSeats {
 		occupied := make(map[int]bool)
 		for _, p := range g.Players {
 			occupied[p.Seat] = true
 		}
 		seat = -1
-		for i := 0; i < 8; i++ {
+		for i := 0; i < maxSeats; i++ {
 			if !occupied[i] {
 				seat = i
 				break
@@ -166,6 +198,10 @@ func (g *Game) AddPlayer(id, name string, chips int, seat int) error {
 			return errors.New("no seats available")
 		}
 	}
+	var dealerID string
+	if g.DealerIdx >= 0 && g.DealerIdx < len(g.Players) {
+		dealerID = g.Players[g.DealerIdx].ID
+	}
 	g.Players = append(g.Players, &Player{
 		ID:              id,
 		Name:            name,
@@ -173,6 +209,17 @@ func (g *Game) AddPlayer(id, name string, chips int, seat int) error {
 		Seat:            seat,
 		RebuysRemaining: g.MaxRebuys,
 	})
+	sort.Slice(g.Players, func(i, j int) bool {
+		return g.Players[i].Seat < g.Players[j].Seat
+	})
+	if dealerID != "" {
+		for i, p := range g.Players {
+			if p.ID == dealerID {
+				g.DealerIdx = i
+				break
+			}
+		}
+	}
 	return nil
 }
 
@@ -207,7 +254,13 @@ func (g *Game) Start() error {
 		if g.NextRaiseTime.IsZero() {
 			g.NextRaiseTime = time.Now().Add(time.Duration(g.BlindEscalationMins) * time.Minute)
 		} else if time.Now().After(g.NextRaiseTime) {
+			oldBB := g.BigBlind
 			g.SmallBlind, g.BigBlind = g.NextBlindLevel()
+			if g.AnteMode == "bba" {
+				g.Ante = g.BigBlind
+			} else if g.AnteMode == "classic" && g.Ante > 0 && oldBB > 0 && g.BigBlind > oldBB {
+				g.Ante = g.Ante * g.BigBlind / oldBB
+			}
 			g.NextRaiseTime = time.Now().Add(time.Duration(g.BlindEscalationMins) * time.Minute)
 		}
 	} else {
@@ -219,9 +272,17 @@ func (g *Game) Start() error {
 	g.Deck = deck.New()
 
 	g.Board = make([]card.Card, 0)
+	g.SecondBoard = nil
 	g.Pot = 0
+	g.DeadPot = 0
 	g.CurrentBet = 0
 	g.LastWinners = nil
+	g.RunItTwicePending = false
+	g.RunItTwiceActive = false
+	g.RunItTwiceEligible = nil
+	g.RunItTwiceVotes = nil
+	g.RabbitBoard = nil
+	g.CanRabbitHunt = false
 
 	for _, p := range g.Players {
 		p.Hole = make([]card.Card, 0, 2)
@@ -281,8 +342,24 @@ func (g *Game) Start() error {
 	g.LastRaiseSize = g.BigBlind
 	g.startHandTracker()
 
+	if g.AnteMode == "classic" && g.Ante > 0 {
+		for _, p := range g.Players {
+			if !p.Folded {
+				g.postAnte(p, g.Ante)
+			}
+		}
+	}
+
 	g.postBlind(g.Players[sbIdx], g.SmallBlind)
 	g.postBlind(g.Players[bbIdx], g.BigBlind)
+
+	if g.AnteMode == "bba" {
+		anteAmt := g.Ante
+		if anteAmt <= 0 {
+			anteAmt = g.BigBlind
+		}
+		g.postAnte(g.Players[bbIdx], anteAmt)
+	}
 
 	g.CurrentBet = g.BigBlind
 	g.Phase = PhasePreFlop
@@ -295,9 +372,7 @@ func (g *Game) Start() error {
 	}
 
 	if actorsCount <= 1 {
-		for g.Phase != PhaseWaiting {
-			g.advancePhase()
-		}
+		g.runOutOrOfferRIT()
 	} else {
 		g.ActiveIdx = (bbIdx + 1) % len(g.Players)
 		for g.Players[g.ActiveIdx].Folded || g.Players[g.ActiveIdx].AllIn {
@@ -341,7 +416,26 @@ func (g *Game) postBlind(p *Player, amount int) {
 	g.playerContribute(p, amount)
 }
 
+func (g *Game) postAnte(p *Player, amount int) {
+	if amount <= 0 || p.Chips <= 0 {
+		return
+	}
+	if amount > p.Chips {
+		amount = p.Chips
+	}
+	p.Chips -= amount
+	g.DeadPot += amount
+	g.Pot += amount
+	g.recordContribution(p.ID, amount)
+	if p.Chips == 0 {
+		p.AllIn = true
+	}
+}
+
 func (g *Game) Act(playerID string, action Action, amount int) error {
+	if g.RunItTwicePending {
+		return errors.New("waiting for Run It Twice decision")
+	}
 	if g.Phase == PhaseShowdown || g.Phase == PhaseWaiting {
 		return errors.New("game is not in active phase")
 	}
@@ -386,6 +480,9 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 		g.playerContribute(player, toCall)
 
 	case ActionRaise:
+		if player.Acted {
+			return errors.New("cannot re-raise after an incomplete all-in")
+		}
 		minRaise := g.CurrentBet + g.LastRaiseSize
 		if amount < minRaise {
 			if amount-player.Bet != player.Chips {
@@ -394,28 +491,36 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 		}
 
 		diff := amount - player.Bet
+		if diff <= 0 {
+			return errors.New("raise amount must exceed current bet")
+		}
 		if diff > player.Chips {
 			return errors.New("not enough chips")
 		}
 
-		raiseSize := amount - g.CurrentBet
 		g.playerContribute(player, diff)
-		g.CurrentBet = amount
-		if raiseSize > g.LastRaiseSize {
-			g.LastRaiseSize = raiseSize
+		if player.Bet > g.CurrentBet {
+			raiseSize := player.Bet - g.CurrentBet
+			g.CurrentBet = player.Bet
+			if raiseSize >= g.LastRaiseSize {
+				g.LastRaiseSize = raiseSize
+				g.resetOtherPlayersActed(player)
+			}
 		}
-		g.resetOtherPlayersActed(player)
 
 	case ActionAllIn:
+		if player.Acted && player.Bet+player.Chips > g.CurrentBet {
+			return errors.New("cannot re-raise after an incomplete all-in")
+		}
 		g.playerContribute(player, player.Chips)
 
 		if player.Bet > g.CurrentBet {
 			raiseSize := player.Bet - g.CurrentBet
 			g.CurrentBet = player.Bet
-			if raiseSize > g.LastRaiseSize {
+			if raiseSize >= g.LastRaiseSize {
 				g.LastRaiseSize = raiseSize
+				g.resetOtherPlayersActed(player)
 			}
-			g.resetOtherPlayersActed(player)
 		}
 	}
 
@@ -430,7 +535,7 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 	}
 
 	contributed := chipsBefore - player.Chips
-	isAggressive := action == ActionRaise || (action == ActionAllIn && player.Bet > betBefore)
+	isAggressive := (action == ActionRaise && player.Bet > betBefore) || (action == ActionAllIn && player.Bet > betBefore)
 	g.recordAction(player.ID, phase, action, contributed, toCall, potBefore, isAggressive)
 
 	player.Acted = true
@@ -441,8 +546,21 @@ func (g *Game) Act(playerID string, action Action, amount int) error {
 	}
 
 	if g.isRoundOver() {
-		g.advancePhase()
 		actorsCount := 0
+		for _, p := range g.Players {
+			if !p.Folded && !p.AllIn {
+				actorsCount++
+			}
+		}
+		if actorsCount <= 1 && g.Phase != PhaseRiver && len(g.Board) < 5 && g.countNonFolded() >= 2 {
+			g.captureAllInEVSnapshot()
+			if g.RunItTwiceEnabled {
+				g.runOutOrOfferRIT()
+				return nil
+			}
+		}
+		g.advancePhase()
+		actorsCount = 0
 		for _, p := range g.Players {
 			if !p.Folded && !p.AllIn {
 				actorsCount++
@@ -657,6 +775,25 @@ func (g *Game) CalculateCurrentSubPots() []SubPot {
 		}
 	}
 
+	if g.DeadPot > 0 {
+		if len(subPots) > 0 {
+			subPots[0].Amount += g.DeadPot
+		} else {
+			var names []string
+			for _, p := range g.Players {
+				if !p.Folded {
+					names = append(names, p.Name)
+				}
+			}
+			if len(names) > 0 {
+				subPots = append(subPots, SubPot{
+					Amount:       g.DeadPot,
+					Contributors: names,
+				})
+			}
+		}
+	}
+
 	return subPots
 }
 
@@ -726,6 +863,244 @@ func findWinners(evals []evaluated) []*Player {
 	return subWinners
 }
 
+func (g *Game) evaluateHandsOnBoard(contributors []*Player, board []card.Card, playerHands map[string]hand.Result) []evaluated {
+	var evals []evaluated
+	for _, p := range contributors {
+		all := make([]card.Card, 0, len(p.Hole)+len(board))
+		all = append(all, p.Hole...)
+		all = append(all, board...)
+		r := hand.Evaluate(all)
+		evals = append(evals, evaluated{p, r})
+		playerHands[p.ID] = r
+	}
+	return evals
+}
+
+func (g *Game) distributePotWithRemainder(pot int, subWinners []*Player, winnings map[string]int) {
+	if pot <= 0 || len(subWinners) == 0 {
+		return
+	}
+	share := pot / len(subWinners)
+	remainder := pot % len(subWinners)
+	for _, w := range subWinners {
+		winnings[w.ID] += share
+	}
+	if remainder > 0 && len(g.Players) > 0 {
+		start := (g.DealerIdx + 1) % len(g.Players)
+		if start < 0 {
+			start = 0
+		}
+		for offset := 0; offset < len(g.Players) && remainder > 0; offset++ {
+			p := g.Players[(start+offset)%len(g.Players)]
+			if _, ok := findPlayerInSlice(subWinners, p.ID); ok {
+				winnings[p.ID]++
+				remainder--
+			}
+		}
+	}
+}
+
+func (g *Game) runOutOrOfferRIT() {
+	var nonFolded []string
+	for _, p := range g.Players {
+		if !p.Folded {
+			nonFolded = append(nonFolded, p.ID)
+		}
+	}
+	if len(nonFolded) <= 1 {
+		g.Showdown()
+		return
+	}
+	if len(g.Board) < 5 {
+		g.captureAllInEVSnapshot()
+	}
+	if g.RunItTwiceEnabled && len(g.Board) < 5 && g.Deck != nil && g.Deck.Remaining() >= 2*(5-len(g.Board)) {
+		for _, p := range g.Players {
+			p.Bet = 0
+			p.Acted = false
+		}
+		g.CurrentBet = 0
+		g.ActiveIdx = -1
+		g.ActivePlayerID = ""
+		g.RunItTwicePending = true
+		g.RunItTwiceEligible = nonFolded
+		g.RunItTwiceVotes = make(map[string]bool, len(nonFolded))
+		return
+	}
+	for g.Phase != PhaseWaiting {
+		g.advancePhase()
+	}
+}
+
+func (g *Game) VoteRunItTwice(playerID string, agree bool) (bool, error) {
+	if !g.RunItTwicePending {
+		return false, errors.New("no Run It Twice vote is pending")
+	}
+	eligible := false
+	for _, id := range g.RunItTwiceEligible {
+		if id == playerID {
+			eligible = true
+			break
+		}
+	}
+	if !eligible {
+		return false, errors.New("player is not eligible to vote on Run It Twice")
+	}
+	if g.RunItTwiceVotes == nil {
+		g.RunItTwiceVotes = make(map[string]bool, len(g.RunItTwiceEligible))
+	}
+	g.RunItTwiceVotes[playerID] = agree
+	if !agree {
+		g.ResolveRunItTwice(false)
+		return true, nil
+	}
+	for _, id := range g.RunItTwiceEligible {
+		if !g.RunItTwiceVotes[id] {
+			return false, nil
+		}
+	}
+	g.ResolveRunItTwice(true)
+	return true, nil
+}
+
+func (g *Game) ResolveRunItTwice(twice bool) {
+	if !g.RunItTwicePending {
+		return
+	}
+	g.RunItTwicePending = false
+	g.RunItTwiceEligible = nil
+	g.RunItTwiceVotes = nil
+
+	if !twice {
+		for g.Phase != PhaseWaiting {
+			g.advancePhase()
+		}
+		return
+	}
+
+	prefix := append([]card.Card(nil), g.Board...)
+	needed := 5 - len(prefix)
+	board1 := make([]card.Card, 0, 5)
+	board1 = append(board1, prefix...)
+	board1 = append(board1, g.Deck.Deal(needed)...)
+	board2 := make([]card.Card, 0, 5)
+	board2 = append(board2, prefix...)
+	board2 = append(board2, g.Deck.Deal(needed)...)
+
+	g.Board = board1
+	g.SecondBoard = board2
+	g.RunItTwiceActive = true
+	g.Phase = PhaseWaiting
+
+	if len(prefix) < 3 {
+		g.recordPhaseTransition(PhaseFlop)
+	}
+	if len(prefix) < 4 {
+		g.recordPhaseTransition(PhaseTurn)
+	}
+	if len(prefix) < 5 {
+		g.recordPhaseTransition(PhaseRiver)
+	}
+	g.recordPhaseTransition(PhaseShowdown)
+
+	var active []*Player
+	for _, p := range g.Players {
+		if !p.Folded {
+			active = append(active, p)
+		}
+	}
+
+	winnings := make(map[string]int)
+	uncalledReturned := make(map[string]int)
+	board1Winnings := make(map[string]int)
+	board2Winnings := make(map[string]int)
+	board1Hands := make(map[string]hand.Result)
+	board2Hands := make(map[string]hand.Result)
+
+	deadPot := g.DeadPot
+	g.DeadPot = 0
+	attachedDead := false
+
+	for {
+		subPot, contributors := g.getNextSubPot()
+		if subPot == 0 || len(contributors) == 0 {
+			break
+		}
+		if !attachedDead && deadPot > 0 {
+			subPot += deadPot
+			attachedDead = true
+		}
+		if len(contributors) == 1 {
+			id := contributors[0].ID
+			uncalledReturned[id] += subPot
+			winnings[id] += subPot
+			continue
+		}
+		run1Pot := (subPot + 1) / 2
+		run2Pot := subPot / 2
+
+		evals1 := g.evaluateHandsOnBoard(contributors, board1, board1Hands)
+		winners1 := findWinners(evals1)
+		g.distributePotWithRemainder(run1Pot, winners1, board1Winnings)
+		g.distributePotWithRemainder(run1Pot, winners1, winnings)
+
+		evals2 := g.evaluateHandsOnBoard(contributors, board2, board2Hands)
+		winners2 := findWinners(evals2)
+		g.distributePotWithRemainder(run2Pot, winners2, board2Winnings)
+		g.distributePotWithRemainder(run2Pot, winners2, winnings)
+	}
+
+	if !attachedDead && deadPot > 0 && len(active) > 0 {
+		run1Pot := (deadPot + 1) / 2
+		run2Pot := deadPot / 2
+		evals1 := g.evaluateHandsOnBoard(active, board1, board1Hands)
+		winners1 := findWinners(evals1)
+		g.distributePotWithRemainder(run1Pot, winners1, board1Winnings)
+		g.distributePotWithRemainder(run1Pot, winners1, winnings)
+		evals2 := g.evaluateHandsOnBoard(active, board2, board2Hands)
+		winners2 := findWinners(evals2)
+		g.distributePotWithRemainder(run2Pot, winners2, board2Winnings)
+		g.distributePotWithRemainder(run2Pot, winners2, winnings)
+	}
+
+	var winners []Winner
+	for _, p := range g.Players {
+		total := winnings[p.ID]
+		if total > 0 {
+			p.Chips += total
+			if total > p.BiggestPotWon {
+				p.BiggestPotWon = total
+			}
+		}
+		if amt1 := board1Winnings[p.ID]; amt1 > 0 {
+			winners = append(winners, Winner{
+				Player: p,
+				Amount: amt1,
+				Hand:   board1Hands[p.ID],
+				Board:  1,
+			})
+		}
+		if amt2 := board2Winnings[p.ID]; amt2 > 0 {
+			winners = append(winners, Winner{
+				Player: p,
+				Amount: amt2,
+				Hand:   board2Hands[p.ID],
+				Board:  2,
+			})
+		}
+	}
+
+	g.Pot = 0
+	for _, p := range g.Players {
+		if p.Chips <= 0 {
+			p.SittingOut = true
+			g.recordElimination(p.ID)
+		}
+	}
+	g.finalizeHandShowdown(active, winnings, uncalledReturned, board1Hands)
+	g.LastWinners = winners
+}
+
 func (g *Game) Showdown() []Winner {
 	g.Phase = PhaseWaiting
 
@@ -741,10 +1116,15 @@ func (g *Game) Showdown() []Winner {
 		active[0].Chips += won
 		g.finalizeHandFoldOut(active[0], won)
 		g.Pot = 0
+		g.DeadPot = 0
+		if g.Deck != nil && len(g.Board) < 5 {
+			g.CanRabbitHunt = true
+		}
 
 		for _, p := range g.Players {
 			if p.Chips <= 0 {
 				p.SittingOut = true
+				g.recordElimination(p.ID)
 			}
 		}
 
@@ -760,11 +1140,18 @@ func (g *Game) Showdown() []Winner {
 	winnings := make(map[string]int)
 	uncalledReturned := make(map[string]int)
 	playerHands := make(map[string]hand.Result)
+	deadPot := g.DeadPot
+	g.DeadPot = 0
+	attachedDead := false
 
 	for {
 		subPot, contributors := g.getNextSubPot()
 		if subPot == 0 || len(contributors) == 0 {
 			break
+		}
+		if !attachedDead && deadPot > 0 {
+			subPot += deadPot
+			attachedDead = true
 		}
 
 		if len(contributors) == 1 {
@@ -773,20 +1160,13 @@ func (g *Game) Showdown() []Winner {
 
 		evals := g.evaluateHands(contributors, playerHands)
 		subWinners := findWinners(evals)
+		g.distributePotWithRemainder(subPot, subWinners, winnings)
+	}
 
-		share := subPot / len(subWinners)
-		remainder := subPot % len(subWinners)
-		for _, w := range subWinners {
-			winnings[w.ID] += share
-		}
-		if remainder > 0 {
-			for _, p := range g.Players {
-				if _, ok := findPlayerInSlice(subWinners, p.ID); ok {
-					winnings[p.ID] += remainder
-					break
-				}
-			}
-		}
+	if !attachedDead && deadPot > 0 && len(active) > 0 {
+		evals := g.evaluateHands(active, playerHands)
+		subWinners := findWinners(evals)
+		g.distributePotWithRemainder(deadPot, subWinners, winnings)
 	}
 
 	var winners []Winner
@@ -814,6 +1194,7 @@ func (g *Game) Showdown() []Winner {
 	for _, p := range g.Players {
 		if p.Chips <= 0 {
 			p.SittingOut = true
+			g.recordElimination(p.ID)
 		}
 	}
 
@@ -822,10 +1203,70 @@ func (g *Game) Showdown() []Winner {
 	return winners
 }
 
+func (g *Game) recordElimination(playerID string) {
+	if playerID == "" {
+		return
+	}
+	for _, id := range g.EliminatedOrder {
+		if id == playerID {
+			return
+		}
+	}
+	g.EliminatedOrder = append(g.EliminatedOrder, playerID)
+}
+
+func (g *Game) ClearElimination(playerID string) {
+	if playerID == "" || len(g.EliminatedOrder) == 0 {
+		return
+	}
+	out := g.EliminatedOrder[:0]
+	for _, id := range g.EliminatedOrder {
+		if id != playerID {
+			out = append(out, id)
+		}
+	}
+	g.EliminatedOrder = out
+}
+
+func (g *Game) RabbitHunt() ([]card.Card, error) {
+	if g.Phase != PhaseWaiting {
+		return nil, errors.New("rabbit hunting is only available between hands")
+	}
+	if len(g.RabbitBoard) > 0 {
+		cp := make([]card.Card, len(g.RabbitBoard))
+		copy(cp, g.RabbitBoard)
+		return cp, nil
+	}
+	if !g.CanRabbitHunt || g.Deck == nil || len(g.Board) >= 5 {
+		return nil, errors.New("rabbit hunting is not available for this hand")
+	}
+	needed := 5 - len(g.Board)
+	dealt := g.Deck.Deal(needed)
+	g.RabbitBoard = append([]card.Card(nil), dealt...)
+	g.CanRabbitHunt = false
+	cp := make([]card.Card, len(g.RabbitBoard))
+	copy(cp, g.RabbitBoard)
+	return cp, nil
+}
+
+func (g *Game) Rematch(smallBlind, bigBlind, startingChips, maxRebuys int) {
+	g.Reset(smallBlind, bigBlind)
+	for _, p := range g.Players {
+		p.Chips = startingChips
+		p.SittingOut = false
+		p.RebuysRemaining = maxRebuys
+		p.HandsPlayed = 0
+		p.HandsVPIP = 0
+		p.BiggestPotWon = 0
+		p.TimeoutCount = 0
+	}
+}
+
 type Winner struct {
 	Player *Player
 	Hand   hand.Result
 	Amount int
+	Board  int
 }
 
 func (g *Game) Status() string {
@@ -866,7 +1307,7 @@ func (g *Game) SitOut(playerID string) error {
 					if actErr := g.Act(playerID, action, 0); actErr != nil {
 						slog.Error("SitOut: Act failed", "playerID", playerID, "action", action, "err", actErr)
 					}
-				} else {
+				} else if !p.Folded && !p.AllIn {
 					p.Folded = true
 					g.recordPassiveFold(playerID)
 					if g.countNonFolded() == 1 {

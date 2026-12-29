@@ -4,6 +4,8 @@ import Card from "./Card";
 import PlayerBox from "./PlayerBox";
 import { IconPlus } from "./Icons";
 import { useFlyingChips } from "../hooks/useFlyingChips";
+import { clampMaxPlayers, getVisualSeatIndex } from "../utils/seatLayout";
+import { DisplayUnit, formatAmount } from "../utils/formatChips";
 
 const EmptyCardSlot = memo(function EmptyCardSlot({ scale = 1 }: { scale?: number }) {
   const width = Math.max(34, 54 * scale) / scale;
@@ -71,6 +73,9 @@ interface PokerTableProps {
   isShowdown: boolean;
   isCreator: boolean;
   onKick: (uuid: string) => void;
+  onRabbitHunt?: () => void;
+  displayUnit?: DisplayUnit;
+  onToggleDisplayUnit?: () => void;
 }
 
 export default function PokerTable({
@@ -81,6 +86,9 @@ export default function PokerTable({
   isShowdown,
   isCreator,
   onKick,
+  onRabbitHunt,
+  displayUnit = "chips",
+  onToggleDisplayUnit,
 }: PokerTableProps) {
   const { flyingChips, removeChip } = useFlyingChips(gameState, playerId);
 
@@ -110,22 +118,18 @@ export default function PokerTable({
 
   const wrapperHeight = 520;
 
-  const hero = useMemo(() => gameState.players.find((p) => p.id === playerId), [gameState.players, playerId]);
+  const maxPlayers = clampMaxPlayers(gameState.max_players);
+  const hero = useMemo(() => (gameState.players ?? []).find((p) => p.id === playerId), [gameState.players, playerId]);
   const heroSeat = hero ? hero.seat : 0;
-
-  const rotateSeat = (seatIdx: number) => {
-    if (!hero) return seatIdx;
-    return (seatIdx - heroSeat + 8) % 8;
-  };
 
   const playersBySeat = useMemo(() => {
     const map = new Map<number, PlayerStatus>();
-    gameState.players.forEach((p) => map.set(p.seat, p));
+    (gameState.players ?? []).forEach((p) => map.set(p.seat, p));
     return map;
   }, [gameState.players]);
 
   const activePlayers = useMemo(() => {
-    return gameState.players
+    return (gameState.players ?? [])
       .filter((p) => !p.sitting_out && !p.folded && p.chips >= 0)
       .sort((a, b) => a.seat - b.seat);
   }, [gameState.players]);
@@ -160,73 +164,155 @@ export default function PokerTable({
         >
           <div className="absolute inset-[18px] rounded-full pointer-events-none poker-felt-ring" />
 
-          <div className="flex flex-col items-center gap-3 z-0">
+          <div className="flex flex-col items-center gap-2 z-0">
             <div className="flex flex-col items-center gap-0.5">
               <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted font-medium">
                 POT
               </span>
               <span
                 key={gameState.pot}
-                className="font-mono font-semibold text-[#E8ECEF] text-[26px] leading-none tabular-nums animate-pot-pop"
+                className="font-mono font-semibold text-[#E8ECEF] text-[26px] leading-none tabular-nums whitespace-nowrap animate-pot-pop"
               >
-                {gameState.pot.toLocaleString()}
+                {formatAmount(gameState.pot, gameState.big_blind, displayUnit)}
               </span>
               {gameState.sub_pots && gameState.sub_pots.length > 1 && (
                 <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
                   {gameState.sub_pots.map((sp, idx) => (
                     <span
                       key={idx}
-                      className="font-mono text-[10px] text-ink-muted bg-surface/85 border border-rim px-2 py-0.5 rounded-full tabular-nums"
+                      className="font-mono text-[10px] text-ink-muted bg-surface/85 border border-rim px-2 py-0.5 rounded-full tabular-nums whitespace-nowrap"
                     >
-                      {idx === 0 ? "Main" : `Side ${idx}`}: {sp.amount.toLocaleString()}
+                      {idx === 0 ? "Main" : `Side ${idx}`}: {formatAmount(sp.amount, gameState.big_blind, displayUnit)}
                     </span>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-center gap-2.5 min-h-[82px]">
-              {gameState.board && gameState.board.length > 0 ? (
+            <div className="flex flex-col items-center justify-center gap-1.5 min-h-[82px]">
+              {(gameState.second_board ?? []).length > 0 ? (
                 <>
-                  {gameState.board.map((card, i) => {
-                    const isHighlighted = isShowdown && winningCards.includes(card);
-                    const isDimmed = isShowdown && !winningCards.includes(card);
-                    return (
-                      <Card
-                        key={i}
-                        cardStr={card}
-                        highlighted={isHighlighted}
-                        dimmed={isDimmed}
-                        delayMs={i * 150}
-                        scale={mobileScale}
-                      />
-                    );
-                  })}
-                  {Array.from({ length: 5 - gameState.board.length }).map((_, i) => (
-                    <EmptyCardSlot key={i} scale={mobileScale} />
-                  ))}
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-ink-dim w-10 text-right">
+                      Run 1
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {gameState.board.map((card, i) => (
+                        <Card
+                          key={`b1-${i}`}
+                          cardStr={card}
+                          className="w-[42px] h-[58px] sm:w-[46px] sm:h-[64px]"
+                          delayMs={i * 100}
+                          scale={mobileScale}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-accent w-10 text-right">
+                      Run 2
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(gameState.second_board ?? []).map((card, i) => (
+                        <Card
+                          key={`b2-${i}`}
+                          cardStr={card}
+                          className="w-[42px] h-[58px] sm:w-[46px] sm:h-[64px]"
+                          delayMs={i * 100}
+                          scale={mobileScale}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 </>
               ) : (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <EmptyCardSlot key={i} scale={mobileScale} />
-                ))
+                <div className="flex items-center justify-center gap-2.5">
+                  {gameState.board && gameState.board.length > 0 ? (
+                    <>
+                      {gameState.board.map((card, i) => {
+                        const isHighlighted = isShowdown && winningCards.includes(card);
+                        const isDimmed = isShowdown && !winningCards.includes(card);
+                        return (
+                          <Card
+                            key={i}
+                            cardStr={card}
+                            highlighted={isHighlighted}
+                            dimmed={isDimmed}
+                            delayMs={i * 150}
+                            scale={mobileScale}
+                          />
+                        );
+                      })}
+                      {(gameState.rabbit_board ?? []).map((card, i) => (
+                        <div key={`rabbit-${i}`} className="relative opacity-75">
+                          <Card
+                            cardStr={card}
+                            className="w-[50px] h-[72px] sm:w-[58px] sm:h-[82px] ring-1 ring-accent/45 border-dashed"
+                            delayMs={i * 150}
+                            scale={mobileScale}
+                          />
+                        </div>
+                      ))}
+                      {Array.from({
+                        length: Math.max(0, 5 - gameState.board.length - (gameState.rabbit_board?.length ?? 0)),
+                      }).map((_, i) => (
+                        <EmptyCardSlot key={i} scale={mobileScale} />
+                      ))}
+                    </>
+                  ) : (gameState.rabbit_board ?? []).length > 0 ? (
+                    <>
+                      {(gameState.rabbit_board ?? []).map((card, i) => (
+                        <div key={`rabbit-${i}`} className="relative opacity-75">
+                          <Card
+                            cardStr={card}
+                            className="w-[50px] h-[72px] sm:w-[58px] sm:h-[82px] ring-1 ring-accent/45 border-dashed"
+                            delayMs={i * 150}
+                            scale={mobileScale}
+                          />
+                        </div>
+                      ))}
+                      {Array.from({ length: Math.max(0, 5 - (gameState.rabbit_board?.length ?? 0)) }).map((_, i) => (
+                        <EmptyCardSlot key={i} scale={mobileScale} />
+                      ))}
+                    </>
+                  ) : (
+                    Array.from({ length: 5 }).map((_, i) => (
+                      <EmptyCardSlot key={i} scale={mobileScale} />
+                    ))
+                  )}
+                </div>
               )}
             </div>
 
-            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted font-medium">
-              {gameState.phase.toUpperCase()}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-ink-muted font-medium">
+                {(gameState.second_board ?? []).length > 0
+                  ? "RUN IT TWICE"
+                  : (gameState.rabbit_board ?? []).length > 0
+                    ? "RABBIT HUNT"
+                    : gameState.phase.toUpperCase()}
+              </span>
+              {gameState.phase === "Waiting" && gameState.can_rabbit_hunt && hero && onRabbitHunt && (
+                <button
+                  type="button"
+                  onClick={onRabbitHunt}
+                  className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface/90 hover:bg-elevated border border-accent/40 text-accent transition-colors"
+                >
+                  Rabbit Hunt
+                </button>
+              )}
+            </div>
           </div>
 
-          {Array.from({ length: 8 }).map((_, seatIdx) => {
+          {Array.from({ length: maxPlayers }).map((_, seatIdx) => {
             const player = playersBySeat.get(seatIdx);
-            const positionIndex = rotateSeat(seatIdx);
+            const positionIndex = getVisualSeatIndex(seatIdx, heroSeat, maxPlayers, Boolean(hero));
             const positionClass = PLAYER_POSITIONS[positionIndex];
 
             const activeIdx = player ? activePlayers.findIndex((p) => p.id === player.id) : -1;
             const dealDelayStart = activeIdx !== -1 ? activeIdx * 150 : 0;
 
-            const isDealer = player ? gameState.players[gameState.dealer_idx]?.id === player.id : false;
+            const isDealer = player ? gameState.players?.[gameState.dealer_idx]?.id === player.id : false;
             const isSmallBlind = player ? !!player.is_small_blind : false;
             const isBigBlind = player ? !!player.is_big_blind : false;
             const isWinner = player ? gameState.last_winners?.some((w) => w.player_id === player.id) : false;
@@ -249,7 +335,7 @@ export default function PokerTable({
                     isPlayerActive={
                       (gameState.active_player_id
                         ? gameState.active_player_id === player.id
-                        : gameState.players[gameState.active_idx]?.id === player.id) &&
+                        : gameState.players?.[gameState.active_idx]?.id === player.id) &&
                       gameState.phase !== "Waiting"
                     }
                     isDealer={isDealer}
@@ -266,6 +352,9 @@ export default function PokerTable({
                     onKick={onKick}
                     currentUserId={playerId}
                     isWinner={isWinner}
+                    bigBlind={gameState.big_blind}
+                    displayUnit={displayUnit}
+                    onToggleDisplayUnit={onToggleDisplayUnit}
                   />
                 ) : (
                   <div

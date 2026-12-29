@@ -1,0 +1,1 @@
+ALTER TABLE player_hand_stats ADD COLUMN IF NOT EXISTS hole_cards TEXT NOT NULL DEFAULT '';

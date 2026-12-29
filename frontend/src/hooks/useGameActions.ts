@@ -27,6 +27,13 @@ export interface UseGameActionsReturn {
   handleAddBot: (botType?: string) => Promise<void>;
   handleSetBlinds: (sb: number, bb: number) => Promise<void>;
   handleShowCardsToggle: (show: boolean) => Promise<void>;
+  handleSetAutoDeal: (enabled: boolean) => Promise<void>;
+  handleSetRoomPassword: (password: string) => Promise<boolean>;
+  handleCloseRoom: () => Promise<void>;
+  handleRabbitHunt: () => Promise<void>;
+  handleRematch: () => Promise<void>;
+  handleTransferHost: (targetUuid: string) => Promise<void>;
+  handleRunItTwiceVote: (agree: boolean) => Promise<void>;
 }
 
 export function useGameActions({
@@ -193,6 +200,70 @@ export function useGameActions({
     [roomId, setErrorMessage]
   );
 
+  const handleSetAutoDeal = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await pokerApi.setAutoDeal(enabled, roomId);
+      } catch (err: any) {
+        setErrorMessage(err.message);
+      }
+    },
+    [roomId, setErrorMessage]
+  );
+
+  const handleSetRoomPassword = useCallback(
+    async (password: string): Promise<boolean> => {
+      try {
+        await pokerApi.setRoomPassword(roomId, password);
+        return true;
+      } catch (err: any) {
+        setErrorMessage(err.message);
+        return false;
+      }
+    },
+    [roomId, setErrorMessage]
+  );
+
+  const handleCloseRoom = useCallback(async () => {
+    try {
+      await pokerApi.closeRoom(roomId);
+    } catch (err: any) {
+      setErrorMessage(err.message);
+    }
+  }, [roomId, setErrorMessage]);
+
+  const handleRabbitHunt = useCallback(async () => {
+    try {
+      await pokerApi.rabbitHunt(roomId);
+    } catch (err: any) {
+      setErrorMessage(err.message);
+    }
+  }, [roomId, setErrorMessage]);
+
+  const handleRematch = useCallback(async () => {
+    try {
+      await pokerApi.rematch(roomId);
+    } catch (err: any) {
+      setErrorMessage(err.message);
+    }
+  }, [roomId, setErrorMessage]);
+
+  const handleTransferHost = useCallback(async (targetUuid: string) => {
+    try {
+      await pokerApi.transferHost(roomId, targetUuid);
+    } catch (err: any) {
+      setErrorMessage(err.message);
+    }
+  }, [roomId, setErrorMessage]);
+
+  const handleRunItTwiceVote = useCallback(async (agree: boolean) => {
+    try {
+      await pokerApi.voteRunItTwice(roomId, agree);
+    } catch (err: any) {
+      setErrorMessage(err.message);
+    }
+  }, [roomId, setErrorMessage]);
+
   return {
     handleLeave,
     handleJoin,
@@ -207,5 +278,12 @@ export function useGameActions({
     handleAddBot,
     handleSetBlinds,
     handleShowCardsToggle,
+    handleSetAutoDeal,
+    handleSetRoomPassword,
+    handleCloseRoom,
+    handleRabbitHunt,
+    handleRematch,
+    handleTransferHost,
+    handleRunItTwiceVote,
   };
 }

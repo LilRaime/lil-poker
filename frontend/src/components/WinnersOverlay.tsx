@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { WinnerStatus } from "../types";
 import Card from "./Card";
 import { IconEye, IconTrophy } from "./Icons";
+import { DisplayUnit, formatSignedAmount } from "../utils/formatChips";
 
 interface WinnersOverlayProps {
   lastWinners: WinnerStatus[];
   onStartGame: () => void;
   onResetGame: () => void;
   isCreator: boolean;
+  autoDealDeadline?: number;
+  canRabbitHunt?: boolean;
+  onRabbitHunt?: () => void;
+  bigBlind?: number;
+  displayUnit?: DisplayUnit;
 }
 
 export default function WinnersOverlay({
@@ -15,8 +21,31 @@ export default function WinnersOverlay({
   onStartGame,
   onResetGame,
   isCreator,
+  autoDealDeadline,
+  canRabbitHunt,
+  onRabbitHunt,
+  bigBlind = 0,
+  displayUnit = "chips",
 }: WinnersOverlayProps) {
   const [isMinimized, setIsMinimized] = useState(true);
+  const [autoDealSecs, setAutoDealSecs] = useState(0);
+
+  useEffect(() => {
+    if (!autoDealDeadline) {
+      return;
+    }
+    const tick = () => {
+      setAutoDealSecs(Math.max(0, Math.ceil((autoDealDeadline - Date.now()) / 1000)));
+    };
+    const initId = setTimeout(tick, 0);
+    const interval = setInterval(tick, 250);
+    return () => {
+      clearTimeout(initId);
+      clearInterval(interval);
+    };
+  }, [autoDealDeadline]);
+
+  const showAutoDeal = Boolean(autoDealDeadline && autoDealSecs > 0);
 
   if (isMinimized) {
     return (
@@ -39,9 +68,16 @@ export default function WinnersOverlay({
           {lastWinners.map((winner, idx) => (
             <div key={idx} className="text-xs flex flex-col border-b border-rim/60 last:border-b-0 pb-1.5 last:pb-0">
               <div className="flex justify-between items-center gap-2">
-                <span className="font-medium text-ink truncate">{winner.player_name}</span>
+                <span className="font-medium text-ink truncate flex items-center gap-1.5">
+                  {winner.board && (
+                    <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded border border-accent/30 bg-accent/10 text-accent">
+                      B{winner.board}
+                    </span>
+                  )}
+                  <span className="truncate">{winner.player_name}</span>
+                </span>
                 <span className="font-mono text-accent font-semibold tabular-nums">
-                  +{winner.amount.toLocaleString()}
+                  {formatSignedAmount(winner.amount, bigBlind, displayUnit)}
                 </span>
               </div>
               {winner.hand_rank && (
@@ -53,18 +89,30 @@ export default function WinnersOverlay({
           ))}
         </div>
 
+        {canRabbitHunt && onRabbitHunt && (
+          <button
+            type="button"
+            onClick={onRabbitHunt}
+            className="w-full py-1.5 bg-subtle hover:bg-elevated border border-accent/40 text-accent font-mono text-[11px] uppercase tracking-wider rounded-lg transition-colors"
+          >
+            Rabbit Hunt
+          </button>
+        )}
+
         {isCreator ? (
           <button
             type="button"
             onClick={onStartGame}
             className="w-full py-2 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-lg text-xs transition-colors active:scale-[0.98]"
           >
-            Start Next Deal
+            {showAutoDeal ? `Start Next Deal (${autoDealSecs}s)` : "Start Next Deal"}
           </button>
         ) : (
           <div className="w-full py-1.5 px-3 bg-subtle rounded-lg border border-rim flex items-center justify-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-            <span className="font-mono text-[10px] text-ink-muted">Waiting for next deal...</span>
+            <span className="font-mono text-[10px] text-ink-muted">
+              {showAutoDeal ? `Auto-dealing in ${autoDealSecs}s...` : "Waiting for next deal..."}
+            </span>
           </div>
         )}
       </div>
@@ -98,6 +146,11 @@ export default function WinnersOverlay({
               className="bg-subtle border border-rim rounded-xl p-4 flex flex-col items-center"
             >
               <div className="font-semibold text-ink text-base flex items-center gap-2">
+                {winner.board && (
+                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border border-accent/30 bg-accent/10 text-accent">
+                    Board {winner.board}
+                  </span>
+                )}
                 <span>{winner.player_name}</span>
                 <span className="font-mono text-accent tabular-nums">
                   +{winner.amount.toLocaleString()}
@@ -121,6 +174,16 @@ export default function WinnersOverlay({
           ))}
         </div>
 
+        {canRabbitHunt && onRabbitHunt && (
+          <button
+            type="button"
+            onClick={onRabbitHunt}
+            className="w-full py-1.5 bg-subtle hover:bg-elevated border border-accent/40 text-accent font-mono text-[11px] uppercase tracking-wider rounded-lg transition-colors"
+          >
+            Rabbit Hunt
+          </button>
+        )}
+
         {isCreator ? (
           <div className="flex gap-2.5 w-full mt-5">
             <button
@@ -128,7 +191,7 @@ export default function WinnersOverlay({
               onClick={onStartGame}
               className="flex-1 py-2.5 bg-accent hover:bg-accent-hover text-accent-ink font-semibold rounded-xl text-sm transition-colors active:scale-[0.98]"
             >
-              Start Next Deal
+              {showAutoDeal ? `Start Next Deal (${autoDealSecs}s)` : "Start Next Deal"}
             </button>
             <button
               type="button"

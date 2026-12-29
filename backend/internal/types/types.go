@@ -42,6 +42,7 @@ type WinnerStatus struct {
 	HandRank   string      `json:"hand_rank,omitempty"`
 	HandCards  []card.Card `json:"hand_cards,omitempty"`
 	Amount     int         `json:"amount"`
+	Board      int         `json:"board,omitempty"`
 }
 
 type HandHistoryEntry struct {
@@ -53,6 +54,23 @@ type HandHistoryEntry struct {
 type SubPot struct {
 	Amount       int      `json:"amount"`
 	Contributors []string `json:"contributors"`
+}
+
+type TournamentStanding struct {
+	Rank          int    `json:"rank"`
+	PlayerID      string `json:"player_id"`
+	PlayerName    string `json:"player_name"`
+	Chips         int    `json:"chips"`
+	HandsPlayed   int    `json:"hands_played"`
+	HandsVPIP     int    `json:"hands_vpip"`
+	BiggestPotWon int    `json:"biggest_pot_won"`
+	IsWinner      bool   `json:"is_winner"`
+}
+
+type TournamentResult struct {
+	Finished    bool                 `json:"finished"`
+	HandsPlayed int                  `json:"hands_played"`
+	Standings   []TournamentStanding `json:"standings"`
 }
 
 type GameStateResponse struct {
@@ -75,7 +93,6 @@ type GameStateResponse struct {
 	ChatMessages        []ChatMessage      `json:"chat_messages,omitempty"`
 	NextSmallBlind      int                `json:"next_small_blind"`
 	NextBigBlind        int                `json:"next_big_blind"`
-	HandsUntilRaise     int                `json:"hands_until_raise"`
 	ObserverCount       int                `json:"observer_count"`
 	BlindsRaiseDeadline int64              `json:"blinds_raise_deadline"`
 	HandHistory         []HandHistoryEntry `json:"hand_history,omitempty"`
@@ -83,4 +100,19 @@ type GameStateResponse struct {
 	SubPots             []SubPot           `json:"sub_pots,omitempty"`
 	Observers           []string           `json:"observers,omitempty"`
 	StartingChips       int                `json:"starting_chips"`
+	MaxPlayers          int                `json:"max_players"`
+	AutoDeal            bool               `json:"auto_deal"`
+	AutoDealDeadline    int64              `json:"auto_deal_deadline,omitempty"`
+	HasPassword         bool               `json:"has_password"`
+	RabbitBoard         []card.Card        `json:"rabbit_board,omitempty"`
+	CanRabbitHunt       bool               `json:"can_rabbit_hunt,omitempty"`
+	TournamentResult    *TournamentResult  `json:"tournament_result,omitempty"`
+	Ante                int                `json:"ante"`
+	AnteMode            string             `json:"ante_mode"`
+	RunItTwiceEnabled   bool               `json:"run_it_twice_enabled"`
+	RunItTwicePending   bool               `json:"run_it_twice_pending,omitempty"`
+	RunItTwiceEligible  []string           `json:"run_it_twice_eligible,omitempty"`
+	RunItTwiceVotes     map[string]bool    `json:"run_it_twice_votes,omitempty"`
+	SecondBoard         []card.Card        `json:"second_board,omitempty"`
+	RunItTwiceActive    bool               `json:"run_it_twice_active,omitempty"`
 }

@@ -85,8 +85,10 @@ func main() {
 	})
 
 	httpServer := &http.Server{
-		Addr:    port,
-		Handler: mainHandler,
+		Addr:              port,
+		Handler:           mainHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	quit := make(chan os.Signal, 1)

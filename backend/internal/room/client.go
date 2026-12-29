@@ -9,11 +9,12 @@ import (
 )
 
 type WsClient struct {
-	Conn      *websocket.Conn
-	PlayerID  string
-	Username  string
-	Send      chan types.GameStateResponse
-	closeOnce sync.Once
+	Conn     *websocket.Conn
+	PlayerID string
+	Username string
+	Send     chan types.GameStateResponse
+	mu       sync.RWMutex
+	closed   bool
 }
 
 func NewWsClient(conn *websocket.Conn, playerID, username string) *WsClient {
@@ -25,9 +26,28 @@ func NewWsClient(conn *websocket.Conn, playerID, username string) *WsClient {
 	}
 }
 
+func (c *WsClient) TrySend(msg types.GameStateResponse) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return false
+	}
+	select {
+	case c.Send <- msg:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *WsClient) Close() {
-	c.closeOnce.Do(func() {
-		close(c.Send)
-		_ = c.Conn.Close()
-	})
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	close(c.Send)
+	c.mu.Unlock()
+	_ = c.Conn.Close()
 }

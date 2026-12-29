@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 
 import Lobby from "./components/Lobby";
 import ActionPanel from "./components/ActionPanel";
@@ -12,6 +12,9 @@ import ChatPanel from "./components/ChatPanel";
 import RoomBrowser from "./components/RoomBrowser";
 import RoomPasswordGate from "./components/RoomPasswordGate";
 import DashboardModal from "./components/DashboardModal";
+import UpgradeGuestModal from "./components/UpgradeGuestModal";
+import ConfirmModal from "./components/ConfirmModal";
+import TournamentFinishModal from "./components/TournamentFinishModal";
 import { IconAlert } from "./components/Icons";
 import { usePokerSocket } from "./hooks/usePokerSocket";
 import { useAuth } from "./hooks/useAuth";
@@ -20,19 +23,38 @@ import type { UseGameActionsReturn } from "./hooks/useGameActions";
 import { useRoom } from "./hooks/useRoom";
 import { useRoomAccess } from "./hooks/useRoomAccess";
 import { useTheme } from "./hooks/useTheme";
+import { DisplayUnit, formatAmount } from "./utils/formatChips";
 
 export default function App() {
   const { feltTheme, setFeltTheme } = useTheme();
   const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [upgradeGuestOpen, setUpgradeGuestOpen] = useState(false);
+  const [closeRoomConfirmOpen, setCloseRoomConfirmOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [lastSeenChatTime, setLastSeenChatTime] = useState(0);
+  const manualLobbyRef = useRef(false);
+  const [displayUnit, setDisplayUnit] = useState<DisplayUnit>(() =>
+    localStorage.getItem("poker_display_unit") === "bb" ? "bb" : "chips"
+  );
+
+  const toggleDisplayUnit = useCallback(() => {
+    setDisplayUnit((prev) => {
+      const next: DisplayUnit = prev === "chips" ? "bb" : "chips";
+      localStorage.setItem("poker_display_unit", next);
+      return next;
+    });
+  }, []);
 
   const {
     playerId,
     playerName,
     playerChips,
+    isGuest,
+    activeRoom,
+    setActiveRoom,
     updateChips,
     handleAuthSuccess,
+    handleGuestUpgraded,
     handleClearAuth,
   } = useAuth();
 
@@ -44,8 +66,23 @@ export default function App() {
   );
   const roomAccessible = accessStatus === "granted";
 
-  const { gameState, setGameState, errorMessage, setErrorMessage, connectionState, sendMessage } =
+  const { gameState, setGameState, errorMessage, setErrorMessage, connectionState, sendMessage, sendReaction } =
     usePokerSocket(playerId, roomAccessible ? (currentRoomId ?? "") : "", leaveRoom);
+
+  useEffect(() => {
+    if (accessStatus === "not_found" && currentRoomId) {
+      leaveRoom();
+      setActiveRoom(null);
+      setGameState(null);
+      setErrorMessage("Room no longer exists. Returned to lobby.");
+    }
+  }, [accessStatus, currentRoomId, leaveRoom, setActiveRoom, setGameState, setErrorMessage]);
+
+  useEffect(() => {
+    if (playerId && !currentRoomId && activeRoom && !manualLobbyRef.current) {
+      enterRoom(activeRoom.id, activeRoom.creator_id);
+    }
+  }, [playerId, currentRoomId, activeRoom, enterRoom]);
 
   useEffect(() => {
     if (gameState?.creator_id && gameState.creator_id !== currentRoomCreatorId) {
@@ -64,6 +101,7 @@ export default function App() {
   const rebuyingRef = useRef(false);
 
   const handleFullLeave = () => {
+    manualLobbyRef.current = false;
     leaveRoom();
     setGameState(null);
     handleClearAuth();
@@ -93,6 +131,7 @@ export default function App() {
   useEffect(() => {
     if (errorMessage === "collision") {
       setErrorMessage("Disconnected: You have opened this game in another tab/device.");
+      manualLobbyRef.current = true;
       leaveRoom();
       setGameState(null);
     }
@@ -106,7 +145,7 @@ export default function App() {
     return;
   }, [errorMessage, setErrorMessage]);
 
-  const hero = gameState?.players.find((p) => p.id === playerId);
+  const hero = (gameState?.players ?? []).find((p) => p.id === playerId);
 
   useEffect(() => {
     if (hero) updateChips(hero.chips);
@@ -126,6 +165,13 @@ export default function App() {
     handleAddBot,
     handleSetBlinds,
     handleShowCardsToggle,
+    handleSetAutoDeal,
+    handleSetRoomPassword,
+    handleCloseRoom,
+    handleRabbitHunt,
+    handleRematch,
+    handleTransferHost,
+    handleRunItTwiceVote,
   } = useGameActions({
     playerId,
     roomId: roomAccessible ? (currentRoomId ?? "") : "",
@@ -178,11 +224,23 @@ export default function App() {
           playerId={playerId}
           playerName={playerName}
           playerChips={playerChips}
-          onJoinRoom={enterRoom}
+          isGuest={isGuest}
+          activeRoom={activeRoom}
+          onJoinRoom={(roomId, creatorId) => {
+            manualLobbyRef.current = false;
+            enterRoom(roomId, creatorId);
+          }}
           onLogout={handleFullLeave}
           onOpenDashboard={() => setDashboardOpen(true)}
+          onOpenUpgradeGuest={() => setUpgradeGuestOpen(true)}
         />
         <DashboardModal open={dashboardOpen} onClose={() => setDashboardOpen(false)} />
+        <UpgradeGuestModal
+          open={upgradeGuestOpen}
+          currentUsername={playerName}
+          onClose={() => setUpgradeGuestOpen(false)}
+          onUpgraded={handleGuestUpgraded}
+        />
       </>
     );
   }
@@ -229,6 +287,9 @@ export default function App() {
       <Header
         gameState={gameState}
         isAuthenticated={!!playerId}
+        isGuest={isGuest}
+        isCreator={!!playerId && playerId === currentRoomCreatorId}
+        currentUserId={playerId}
         playerName={playerName}
         hero={hero}
         connectionState={connectionState}
@@ -240,14 +301,22 @@ export default function App() {
         onLeaveRoom={() => {
           if (hero) {
             handleStandUp().catch(console.error);
+            setActiveRoom(null);
           }
+          manualLobbyRef.current = true;
           leaveRoom();
           setGameState(null);
         }}
         onStandUp={handleStandUp}
+        displayUnit={displayUnit}
+        onToggleDisplayUnit={toggleDisplayUnit}
         feltTheme={feltTheme}
         onSelectFeltTheme={setFeltTheme}
         onOpenDashboard={() => setDashboardOpen(true)}
+        onOpenUpgradeGuest={() => setUpgradeGuestOpen(true)}
+        onSetRoomPassword={handleSetRoomPassword}
+        onTransferHost={handleTransferHost}
+        onCloseRoom={() => setCloseRoomConfirmOpen(true)}
         chatOpen={chatOpen}
         onToggleChat={handleToggleChat}
         unreadChatCount={unreadChatCount}
@@ -276,6 +345,7 @@ export default function App() {
                 onReset={handleResetGame}
                 onSetBlinds={handleSetBlinds}
                 onAddBot={handleAddBot}
+                onToggleAutoDeal={handleSetAutoDeal}
               />
             )}
 
@@ -287,6 +357,9 @@ export default function App() {
               isShowdown={isShowdown}
               isCreator={!!playerId && playerId === currentRoomCreatorId}
               onKick={handleStandUp}
+              onRabbitHunt={handleRabbitHunt}
+              displayUnit={displayUnit}
+              onToggleDisplayUnit={toggleDisplayUnit}
             />
 
             {!hero ? (
@@ -298,6 +371,7 @@ export default function App() {
                 onLogout={handleLeave}
                 onRebuy={handleRebuy}
                 isTournament={gameState.starting_chips > 0}
+                isCreator={!!playerId && playerId === currentRoomCreatorId}
               />
             ) : (
               gameState.phase !== "Waiting" && (
@@ -307,16 +381,39 @@ export default function App() {
                   onAction={handleAction}
                   showCards={hero.exposed_cards}
                   onShowCardsToggle={handleShowCardsToggle}
+                  onRunItTwiceVote={handleRunItTwiceVote}
+                  displayUnit={displayUnit}
                 />
               )
             )}
 
-            {hero && isShowdown && (
+            {hero && isShowdown && !gameState.tournament_result?.finished && (
               <WinnersOverlay
                 lastWinners={gameState.last_winners!}
                 onStartGame={handleStartGame}
                 onResetGame={handleResetGame}
                 isCreator={!!playerId && playerId === currentRoomCreatorId}
+                autoDealDeadline={gameState.auto_deal_deadline}
+                canRabbitHunt={gameState.can_rabbit_hunt}
+                onRabbitHunt={handleRabbitHunt}
+                bigBlind={gameState.big_blind}
+                displayUnit={displayUnit}
+              />
+            )}
+
+            {gameState.tournament_result?.finished && (
+              <TournamentFinishModal
+                result={gameState.tournament_result}
+                isCreator={!!playerId && playerId === currentRoomCreatorId}
+                currentUserId={playerId}
+                onRematch={handleRematch}
+                onLeaveRoom={() => {
+                  if (hero) {
+                    handleStandUp().catch(console.error);
+                  }
+                  leaveRoom();
+                  setGameState(null);
+                }}
               />
             )}
           </div>
@@ -334,6 +431,7 @@ export default function App() {
               chatMessages={gameState?.chat_messages || []}
               playerId={playerId}
               onSendMessage={sendMessage}
+              onSendReaction={hero ? sendReaction : undefined}
               handHistory={gameState?.hand_history || []}
               observers={gameState?.observers || []}
               onClose={handleToggleChat}
@@ -344,9 +442,14 @@ export default function App() {
 
       {hero && (
         <div className="sm:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-rim px-3 py-2 flex items-center justify-between gap-2">
-          <div className="font-mono text-xs font-semibold text-accent bg-subtle border border-rim px-2.5 py-1.5 rounded-lg whitespace-nowrap tabular-nums">
-            {hero.chips.toLocaleString()}
-          </div>
+          <button
+            type="button"
+            onClick={toggleDisplayUnit}
+            className="font-mono text-xs font-semibold text-accent bg-subtle border border-rim px-2.5 py-1.5 rounded-lg whitespace-nowrap tabular-nums"
+            title="Toggle Chips / BB"
+          >
+            {formatAmount(hero.chips, gameState?.big_blind ?? 0, displayUnit)}
+          </button>
           <label className="flex items-center space-x-1.5 text-xs font-medium text-ink-muted cursor-pointer select-none bg-subtle border border-rim px-2.5 py-1.5 rounded-lg">
             <input
               type="checkbox"
@@ -389,6 +492,24 @@ export default function App() {
       )}
 
       <DashboardModal open={dashboardOpen} onClose={() => setDashboardOpen(false)} />
+      <UpgradeGuestModal
+        open={upgradeGuestOpen}
+        currentUsername={playerName}
+        onClose={() => setUpgradeGuestOpen(false)}
+        onUpgraded={handleGuestUpgraded}
+      />
+      {closeRoomConfirmOpen && (
+        <ConfirmModal
+          title="Close Room"
+          message="Closing the room will disconnect all players and stop any running bots."
+          confirmLabel="Close Room"
+          onConfirm={() => {
+            setCloseRoomConfirmOpen(false);
+            handleCloseRoom().catch(console.error);
+          }}
+          onCancel={() => setCloseRoomConfirmOpen(false)}
+        />
+      )}
     </div>
   );
 }

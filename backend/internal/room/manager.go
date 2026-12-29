@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"lil-poker/internal/card"
 	"lil-poker/internal/types"
 )
 
@@ -63,10 +64,39 @@ func (wsm *WSManager) GetObserverCount() int {
 	return count
 }
 
+func (wsm *WSManager) getObserverSummary() (int, []string) {
+	wsm.clientsMu.RLock()
+	defer wsm.clientsMu.RUnlock()
+
+	wsm.sg.mu.RLock()
+	players := wsm.sg.game.Players
+	playerIDs := make(map[string]bool, len(players))
+	for _, p := range players {
+		playerIDs[p.ID] = true
+	}
+	wsm.sg.mu.RUnlock()
+
+	count := 0
+	nameMap := make(map[string]bool)
+	for client := range wsm.clients {
+		if !playerIDs[client.PlayerID] {
+			count++
+			if client.Username != "" {
+				nameMap[client.Username] = true
+			}
+		}
+	}
+
+	names := make([]string, 0, len(nameMap))
+	for name := range nameMap {
+		names = append(names, name)
+	}
+	return count, names
+}
+
 func (wsm *WSManager) Broadcast() {
 	snap := wsm.sg.getSnapshot()
-	observerCount := wsm.GetObserverCount()
-	observers := wsm.GetObserverNames()
+	observerCount, observers := wsm.getObserverSummary()
 
 	wsm.clientsMu.RLock()
 	defer wsm.clientsMu.RUnlock()
@@ -74,10 +104,8 @@ func (wsm *WSManager) Broadcast() {
 	for client := range wsm.clients {
 		resp := snap.toResponse(client.PlayerID, observerCount, wsm.StartingChips)
 		resp.Observers = observers
-		select {
-		case client.Send <- resp:
-		default:
-			slog.Warn("WS send queue full, dropping update")
+		if !client.TrySend(resp) {
+			slog.Warn("WS send queue full or closed, dropping update")
 		}
 	}
 }
@@ -124,14 +152,18 @@ func (wsm *WSManager) DisconnectPlayer(playerID string) {
 
 	for _, client := range clientsToDisconnect {
 		collisionMsg := types.GameStateResponse{
-			Phase: "Collision",
+			Players: []types.PlayerStatus{},
+			Board:   []card.Card{},
+			Phase:   "Collision",
 		}
-		select {
-		case client.Send <- collisionMsg:
-		default:
-		}
+		client.TrySend(collisionMsg)
 		client.Close()
 	}
+}
+
+type ConnectedClient struct {
+	PlayerID string
+	Username string
 }
 
 func (wsm *WSManager) IsPlayerConnected(playerID string) bool {
@@ -145,18 +177,38 @@ func (wsm *WSManager) IsPlayerConnected(playerID string) bool {
 	return false
 }
 
+func (wsm *WSManager) ConnectedClients() []ConnectedClient {
+	wsm.clientsMu.RLock()
+	defer wsm.clientsMu.RUnlock()
+	seen := make(map[string]struct{}, len(wsm.clients))
+	out := make([]ConnectedClient, 0, len(wsm.clients))
+	for client := range wsm.clients {
+		if client.PlayerID == "" {
+			continue
+		}
+		if _, exists := seen[client.PlayerID]; exists {
+			continue
+		}
+		seen[client.PlayerID] = struct{}{}
+		out = append(out, ConnectedClient{
+			PlayerID: client.PlayerID,
+			Username: client.Username,
+		})
+	}
+	return out
+}
+
 func (wsm *WSManager) Close() {
 	closedState := types.GameStateResponse{
-		Phase: "Closed",
+		Players: []types.PlayerStatus{},
+		Board:   []card.Card{},
+		Phase:   "Closed",
 	}
 
 	wsm.clientsMu.Lock()
 	clientsCopy := make([]*WsClient, 0, len(wsm.clients))
 	for client := range wsm.clients {
-		select {
-		case client.Send <- closedState:
-		default:
-		}
+		client.TrySend(closedState)
 		clientsCopy = append(clientsCopy, client)
 		delete(wsm.clients, client)
 	}

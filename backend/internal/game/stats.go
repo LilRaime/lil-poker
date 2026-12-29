@@ -1,6 +1,7 @@
 package game
 
 import (
+	"lil-poker/internal/card"
 	"lil-poker/internal/hand"
 	"time"
 )
@@ -24,6 +25,9 @@ type HandPlayerRecord struct {
 	WonChips       int
 	NetChips       int
 	NetBB          float64
+	HasAllInEV     bool
+	EVNetChips     float64
+	EVNetBB        float64
 	WonHand        bool
 	VPIP           bool
 	PFR            bool
@@ -34,6 +38,7 @@ type HandPlayerRecord struct {
 	WonAtShowdown  bool
 	FoldedPhase    string
 	HandRank       string
+	HoleCards      []string
 }
 
 type CompletedHand struct {
@@ -49,13 +54,14 @@ type CompletedHand struct {
 }
 
 type handTracker struct {
-	handNum      int
-	smallBlind   int
-	bigBlind     int
-	reachedPhase string
-	playerOrder  []string
-	players      map[string]*HandPlayerRecord
-	actions      []RecordedAction
+	handNum         int
+	smallBlind      int
+	bigBlind        int
+	reachedPhase    string
+	playerOrder     []string
+	players         map[string]*HandPlayerRecord
+	actions         []RecordedAction
+	allInEVWinnings map[string]float64
 }
 
 func phaseKey(p Phase) string {
@@ -137,10 +143,15 @@ func (g *Game) startHandTracker() {
 		if i < len(labels) {
 			pos = labels[i]
 		}
+		hole := make([]string, len(p.Hole))
+		for j, c := range p.Hole {
+			hole[j] = c.String()
+		}
 		order[i] = p.ID
 		playersMap[p.ID] = &HandPlayerRecord{
-			PlayerID: p.ID,
-			Position: pos,
+			PlayerID:  p.ID,
+			Position:  pos,
+			HoleCards: hole,
 		}
 	}
 
@@ -315,11 +326,127 @@ func (g *Game) finalizeHandFoldOut(winner *Player, rawPot int) {
 		if ht.bigBlind > 0 {
 			rec.NetBB = float64(rec.NetChips) / float64(ht.bigBlind)
 		}
+		rec.HasAllInEV = false
+		rec.EVNetChips = float64(rec.NetChips)
+		rec.EVNetBB = rec.NetBB
 		rec.WonHand = rec.NetChips > 0
 	}
 
 	g.lastCompletedHand = g.buildCompletedHand(potTotal)
 	g.currentHand = nil
+}
+
+func (g *Game) captureAllInEVSnapshot() {
+	if g.currentHand == nil || g.currentHand.allInEVWinnings != nil || len(g.Board) >= 5 {
+		return
+	}
+	nonFolded := make([]*Player, 0, len(g.Players))
+	contrib := make(map[string]int, len(g.Players))
+	for _, p := range g.Players {
+		contrib[p.ID] = p.TotalContributed
+		if !p.Folded {
+			nonFolded = append(nonFolded, p)
+		}
+	}
+	if len(nonFolded) < 2 {
+		return
+	}
+
+	board := make([]card.Card, len(g.Board))
+	copy(board, g.Board)
+	deadPot := g.DeadPot
+	attachedDead := false
+	evWinnings := make(map[string]float64, len(nonFolded))
+	computedMultiWay := false
+
+	for {
+		minBet := 0
+		for _, p := range nonFolded {
+			c := contrib[p.ID]
+			if c > 0 && (minBet == 0 || c < minBet) {
+				minBet = c
+			}
+		}
+		if minBet == 0 {
+			break
+		}
+		subPot := 0
+		contributors := make([]*Player, 0, len(nonFolded))
+		for _, p := range g.Players {
+			c := contrib[p.ID]
+			if c <= 0 {
+				continue
+			}
+			take := minBet
+			if c < take {
+				take = c
+			}
+			subPot += take
+			contrib[p.ID] = c - take
+			if !p.Folded {
+				contributors = append(contributors, p)
+			}
+		}
+		if !attachedDead && deadPot > 0 {
+			subPot += deadPot
+			attachedDead = true
+		}
+		if subPot <= 0 || len(contributors) == 0 {
+			continue
+		}
+		if len(contributors) == 1 {
+			evWinnings[contributors[0].ID] += float64(subPot)
+			continue
+		}
+		eqPlayers := make([]hand.EquityPlayer, 0, len(contributors))
+		valid := true
+		for _, p := range contributors {
+			if len(p.Hole) != 2 {
+				valid = false
+				break
+			}
+			eqPlayers = append(eqPlayers, hand.EquityPlayer{
+				ID:   p.ID,
+				Hole: p.Hole,
+			})
+		}
+		if !valid {
+			return
+		}
+		eq := hand.ComputeBoardEquity(eqPlayers, board)
+		if eq == nil {
+			return
+		}
+		computedMultiWay = true
+		for _, p := range contributors {
+			evWinnings[p.ID] += float64(subPot) * eq[p.ID]
+		}
+	}
+
+	if !attachedDead && deadPot > 0 {
+		eqPlayers := make([]hand.EquityPlayer, 0, len(nonFolded))
+		for _, p := range nonFolded {
+			if len(p.Hole) != 2 {
+				return
+			}
+			eqPlayers = append(eqPlayers, hand.EquityPlayer{
+				ID:   p.ID,
+				Hole: p.Hole,
+			})
+		}
+		eq := hand.ComputeBoardEquity(eqPlayers, board)
+		if eq == nil {
+			return
+		}
+		computedMultiWay = true
+		for _, p := range nonFolded {
+			evWinnings[p.ID] += float64(deadPot) * eq[p.ID]
+		}
+	}
+
+	if computedMultiWay {
+		g.currentHand.allInEVWinnings = evWinnings
+	}
 }
 
 func (g *Game) finalizeHandShowdown(active []*Player, winnings map[string]int, uncalledReturned map[string]int, playerHands map[string]hand.Result) {
@@ -349,6 +476,22 @@ func (g *Game) finalizeHandShowdown(active []*Player, winnings map[string]int, u
 		rec.NetChips = won - rec.InvestedChips
 		if ht.bigBlind > 0 {
 			rec.NetBB = float64(rec.NetChips) / float64(ht.bigBlind)
+		}
+		if ht.allInEVWinnings != nil {
+			evWon := ht.allInEVWinnings[pID] - float64(uncalled)
+			if evWon < 0 {
+				evWon = 0
+			}
+			evNetChips := evWon - float64(rec.InvestedChips)
+			rec.HasAllInEV = true
+			rec.EVNetChips = evNetChips
+			if ht.bigBlind > 0 {
+				rec.EVNetBB = evNetChips / float64(ht.bigBlind)
+			}
+		} else {
+			rec.HasAllInEV = false
+			rec.EVNetChips = float64(rec.NetChips)
+			rec.EVNetBB = rec.NetBB
 		}
 		rec.WonHand = rec.NetChips > 0
 		rec.WonAtShowdown = rec.WentToShowdown && rec.NetChips > 0

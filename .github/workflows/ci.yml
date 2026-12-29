@@ -27,6 +27,16 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      redis:
+        image: redis:8.8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,7 +62,8 @@ jobs:
           DB_PORT: 5432
           DB_USER: postgres
           DB_PASSWORD: postgres
-        run: cd backend && go test -v ./...
+          REDIS_ADDR: localhost:6379
+        run: cd backend && go test -race -v ./...
 
       - name: Build backend binary
         run: cd backend && go build -o ../bin/lil-poker ./cmd/server
@@ -77,6 +88,12 @@ jobs:
 
       - name: Run ESLint
         run: cd frontend && npm run lint
+
+      - name: Run TypeScript check
+        run: cd frontend && npx tsc -b --noEmit
+
+      - name: Run frontend tests
+        run: cd frontend && npm test
 
       - name: Run npm audit
         run: cd frontend && npm audit --audit-level=high --omit=dev
